@@ -1,10 +1,12 @@
 {
   "name": "opencode-desktop-diktat",
-  "version": "1.2.0",
-  "description": "German and English dictation for OpenCode Desktop on Windows",
+  "version": "1.2.1",
+  "description": "Desktop Dictation for OpenCode Desktop",
   "type": "module",
-  "os": ["win32"],
-  "license": "UNLICENSED",
+  "os": [
+    "win32"
+  ],
+  "license": "MIT",
   "files": [
     "dist/gui-experimental.cjs",
     "server.js",
@@ -19,7 +21,9 @@
     "voice-recovery.cjs",
     "voice-recovery-key.cjs",
     "voice-recovery-owner.cjs",
-    "voice-transport.cjs"
+    "voice-transport.cjs",
+    "LICENSE",
+    "RELEASE-NOTES.md"
   ],
   "exports": {
     ".": "./server.js",

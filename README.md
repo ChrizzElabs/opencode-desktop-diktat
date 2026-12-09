@@ -1,4 +1,4 @@
-# OpenCode Desktop Dictation
+# OpenCode Extension: Desktop Dictation
 
 Dictation for OpenCode Desktop V2 on Windows. The menu and messages follow OpenCode's language (English or German). The speech service detects the spoken language independently. This is an independent plugin. Choose Groq, Mistral, Deepgram or ElevenLabs in Dictation settings and provide an API key. New Groq selections default to Whisper Large V3 Turbo. Speech services receive audio to transcribe it and may charge for use.
 
@@ -13,5 +13,9 @@ To test locally, add the plugin folder to global `opencode.json(c)`, for example
 ## Install from GitHub
 
 ```sh
-opencode plugin add github:ChrizzElabs/opencode-desktop-diktat#v1.2.0
+opencode plugin add github:ChrizzElabs/opencode-desktop-diktat#v1.2.1
 ```
+
+## License
+
+[MIT](LICENSE). External dependencies retain their own licenses.
