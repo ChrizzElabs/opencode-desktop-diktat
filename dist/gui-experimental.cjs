@@ -223,6 +223,7 @@ function writeVoiceRetry(key, item) {
   }
 }
 function createRecorder(env) {
+  const t = env.t || voiceGerman;
   let generation = 0;
   let phase = "idle";
   let target = null;
@@ -327,7 +328,7 @@ function createRecorder(env) {
   function dismissRecovery() {
     if (!canDismissRecovery()) return false;
     retryState.current = null;
-    discard("Wiederherstellung beendet.", "idle", "cancelled");
+    discard(t("Wiederherstellung beendet."), "idle", "cancelled");
     return true;
   }
   async function retryLast() {
@@ -412,7 +413,7 @@ function createRecorder(env) {
       try {
         const age = now() - own.since;
         if (age >= VOICE_LEASE_GIVE_UP_MS) {
-          keepRecording("Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.", "output_expired");
+          keepRecording(t("Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt."), "output_expired");
           return;
         }
         if (age >= VOICE_LEASE_ROTATE_MS) {
@@ -430,7 +431,7 @@ function createRecorder(env) {
           own.lastBeat = now();
           continuePulse();
         } catch {
-          if (isLive(gen)) keepRecording("Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.", "output_lost");
+          if (isLive(gen)) keepRecording(t("Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt."), "output_lost");
         }
       }
     };
@@ -482,7 +483,7 @@ function createRecorder(env) {
     return releaseOutput();
   }
 
-  function discard(message = "Diktat abgebrochen.", nextPhase = "idle", reason = "cancelled") {
+  function discard(message = t("Diktat abgebrochen."), nextPhase = "idle", reason = "cancelled") {
     const startTiming = startDiagnostic && phase === "preparing" ? {
       ...startDiagnostic.startup,
       ...(startDiagnostic.beginCompleteAt === null ? {} : { postBeginMs: Math.max(0, startupNow() - startDiagnostic.beginCompleteAt) }),
@@ -584,7 +585,12 @@ function createRecorder(env) {
       rememberSaved(own, saved);
       if (own.native && own.retry.saved) rememberLocalCommit(own, saved.order);
       if (own.native && own.bytes > 0 && !own.acked && !own.retry.saved && currentTake === own && !disposed) {
-        warning("Speichern dieser Aufnahme nicht bestätigt. Der letzte gesicherte Ton bleibt erhalten.");
+        // The backup and recognition finish independently. Notify only if no text arrived.
+        void own.finishing.then(() => {
+          if (!own.transcriptInserted && currentTake === own && !disposed && !own.acked && !own.retry.saved) {
+            env.onBackupWarning?.();
+          }
+        }).catch(() => {});
       }
       own.retry.bufferPending = false;
       if (retryState.pending === own.retry && (saved || !own.id)) retryState.pending = null;
@@ -607,20 +613,20 @@ function createRecorder(env) {
     if (own.finishing) return own.finishing;
     own.finishing = (async () => {
       own.partial = !!own.reason && own.reason !== "user_limit";
-      if (liveTake(own) && own.canSend) publish("saving", own.limitNote || "Aufnahme wird abgeschlossen …");
+      if (liveTake(own) && own.canSend) publish("saving", own.limitNote || t("Aufnahme wird abgeschlossen …"));
       if (liveTake(own) && !own.strictTarget && !own.recovered && own.started && own.ticket && own.chunks.length &&
           voiceAudioSendable(own, { bytes: own.bytes, chunks: own.chunks.length })) {
         const afterInsert = checkpointOrdinaryTake(own);
         const BlobClass = env.Blob || globalThis.Blob;
         const blob = new BlobClass(own.chunks, { type: own.mime });
         if (blob.size === own.bytes) await sendTake(own, blob, timing, finishAt, afterInsert);
-        else discard("Keine vollständige Aufnahme bestätigt.", "error", "empty_take");
+        else discard(t("Keine vollständige Aufnahme bestätigt."), "error", "empty_take");
         return;
       }
       if (own.backgroundBuffer) {
         // Empty or cancelled take: close its own eventual buffer, never send it.
         checkpointOrdinaryTake(own);
-        if (liveTake(own) && own.canSend) discard(own.limitNote || "Keine Aufnahme erfasst.", "error", own.reason || "empty_take");
+        if (liveTake(own) && own.canSend) discard(own.limitNote || t("Keine Aufnahme erfasst."), "error", own.reason || "empty_take");
         return;
       }
       await boundCall(own.chain, 2000).catch(() => {});
@@ -640,13 +646,13 @@ function createRecorder(env) {
       if (!liveTake(own) || !own.canSend) return;
       // Volume restore and a late save must not cut a released recording off from transcription.
       if (!voiceAudioSendable(own, saved) && !saved?.local) {
-        discard(own.limitNote || "Aufnahme unterbrochen.", "error", own.reason || "incomplete");
+        discard(own.limitNote || t("Aufnahme unterbrochen."), "error", own.reason || "incomplete");
         return;
       }
       const BlobClass = env.Blob || globalThis.Blob;
       const blob = new BlobClass(own.chunks, { type: own.mime });
       if (!blob.size || blob.size !== own.bytes) {
-        discard("Keine vollständige Aufnahme bestätigt.", "error", "empty_take");
+        discard(t("Keine vollständige Aufnahme bestätigt."), "error", "empty_take");
         return;
       }
       await sendTake(own, blob, timing, finishAt);
@@ -662,7 +668,7 @@ function createRecorder(env) {
     if (!liveTake(own) || !own.canSend) return;
     try {
       if (own.partial && !own.browserCapture) env.onRecoveryStart?.();
-      publish("transcribing", "Sprache wird erkannt …");
+      publish("transcribing", t("Sprache wird erkannt …"));
       let attempt = null;
       if (!afterInsert) {
         try {
@@ -680,7 +686,7 @@ function createRecorder(env) {
         own.processingOwned = true;
       }
       if (!liveTake(own) || !own.canSend) return;
-      if ((own.strictTarget || own.recovered) && !own.processingOwned) throw new Error("Lokale Aufnahme konnte nicht zur Erkennung freigegeben werden.");
+      if ((own.strictTarget || own.recovered) && !own.processingOwned) throw new Error(t("Lokale Aufnahme konnte nicht zur Erkennung freigegeben werden."));
       const encodeAt = now();
       const audioBase64 = await env.toBase64(blob);
       timing.encodeMs = Math.max(0, now() - encodeAt);
@@ -689,20 +695,20 @@ function createRecorder(env) {
       controller = own.controller;
       const rpcAt = now();
       timing.beforeRpcMs = Math.max(0, rpcAt - finishAt);
-      if (!originalTarget(own)) throw new Error("Ursprüngliches Diktatziel nicht mehr aktiv. Kein Serverversand.");
+      if (!originalTarget(own)) throw new Error(t("Ursprüngliches Diktatziel nicht mehr aktiv. Kein Serverversand."));
       const request = env.transcribe({ ticket: own.ticket, audio: audioBase64, mime: own.mime,
         ...(own.strictTarget && own.attemptId ? { take: own.id, attemptId: own.attemptId, target: own.target.key } : {}),
         seconds: Math.min(600, Math.max(0.5, (now() - own.startTime) / 1000)), clientTiming: { ...timing } }, own.controller.signal);
       const result = own.strictTarget ? await request : await boundCall(request, 60_000).catch(error => {
         if (error.message !== "output_reply_timeout") throw error;
         own.controller.abort();
-        throw new Error("Spracherkennung hat nach 60 Sekunden nicht geantwortet.");
+        throw new Error(t("Spracherkennung hat nach 60 Sekunden nicht geantwortet."));
       });
       if (!liveTake(own) || !own.canSend) return;
       timing.rpcMs = Math.max(0, now() - rpcAt);
-      if (!originalTarget(own)) throw new Error("Ursprüngliches Diktatziel geändert. Text nicht eingefügt.");
+      if (!originalTarget(own)) throw new Error(t("Ursprüngliches Diktatziel geändert. Text nicht eingefügt."));
       const rawText = result?.text;
-      if (typeof rawText !== "string" || !rawText.trim()) throw new Error(result?.error || "Kein verständlicher Text erkannt.");
+      if (typeof rawText !== "string" || !rawText.trim()) throw new Error(result?.error || t("Kein verständlicher Text erkannt."));
       const insertAt = now();
       const attemptId = own.attemptId;
       const isCurrent = () => liveTake(own) && own.canSend && own.attemptId === attemptId && originalTarget(own);
@@ -717,31 +723,32 @@ function createRecorder(env) {
           return own.browserLease.insert(text);
         } }),
       });
+      own.transcriptInserted = inserted === true;
       timing.insertMs = Math.max(0, now() - insertAt);
       if (!isCurrent()) {
-        warning("Einfügung nach Abbruch nicht eindeutig bestätigt. Aufnahme bleibt erhalten; vor Wiederverarbeitung Text prüfen.");
+        warning(t("Einfügung nach Abbruch nicht eindeutig bestätigt. Aufnahme bleibt erhalten; vor Wiederverarbeitung Text prüfen."));
         if (liveTake(own) && (own.browserCapture || own.strictTarget || own.recovered || own.partial)) {
-          discard("Diktatziel nicht mehr eindeutig. Vorhandenen Text prüfen.", "error", "target_changed");
+          discard(t("Diktatziel nicht mehr eindeutig. Vorhandenen Text prüfen."), "error", "target_changed");
         }
         return;
       }
       if (inserted !== true) throw new Error(own.browserCapture
-        ? "Einfügen im ursprünglichen Browserfeld nicht bestätigt." : "Texteinfügung nicht bestätigt.");
+        ? t("Einfügen im ursprünglichen Browserfeld nicht bestätigt.") : t("Texteinfügung nicht bestätigt."));
       revokeBrowserTarget(own);
-      if (own.strictTarget) await env.accepted?.(own.ticket).catch(() => warning("Text eingefügt; Serverquittung offen. Kein erneutes Einfügen oder Senden."));
+      if (own.strictTarget) await env.accepted?.(own.ticket).catch(() => warning(t("Text eingefügt; Serverquittung offen. Kein erneutes Einfügen oder Senden.")));
       // A metadata error after insertion must never cause automatic duplicate processing.
       if (afterInsert) afterInsert();
-      else if (own.processingOwned && !own.browserCapture) await recovery(own, "complete", { take: own.id, attemptId }).catch(() => warning("Text eingefügt; Pufferbereinigung nicht bestätigt. Vor erneutem Verarbeiten Text prüfen."));
+      else if (own.processingOwned && !own.browserCapture) await recovery(own, "complete", { take: own.id, attemptId }).catch(() => warning(t("Text eingefügt; Pufferbereinigung nicht bestätigt. Vor erneutem Verarbeiten Text prüfen.")));
       if (!liveTake(own) || !own.canSend) return;
       ticket = null; target = null; controller = null;
       if (retryState.current === own.retry) retryState.current = null;
       retryChanged();
-      publish("done", own.browserCapture ? "Diktat im Browserfeld eingefügt." : own.limitNote
-        ? `${own.limitNote} Text eingefügt.`
-        : own.recovered ? "Gesicherte Aufnahme eingefügt · AutoSend bleibt aus." : `Diktat eingefügt (${result.provider || "Sprachdienst"}).`,
+      publish("done", own.browserCapture ? t("Diktat im Browserfeld eingefügt.") : own.limitNote
+        ? t("%1 Text eingefügt.", own.limitNote)
+        : own.recovered ? t("Gesicherte Aufnahme eingefügt · AutoSend bleibt aus.") : t("Diktat eingefügt (%1).", result.provider || t("Sprachdienst")),
          own.recovered === true || own.partial, !!own.browserCapture);
     } catch (err) {
-      if (liveTake(own)) discard(err.message || "Verarbeitung fehlgeschlagen.", "error", "transcribe_failed");
+      if (liveTake(own)) discard(err.message || t("Verarbeitung fehlgeschlagen."), "error", "transcribe_failed");
     } finally {
       revokeBrowserTarget(own);
       if (own.processingOwned) await recovery(own, "interrupt", { take: own.id, attemptId: own.attemptId }).catch(() => {});
@@ -768,11 +775,11 @@ function createRecorder(env) {
         ? { kind: "browser", key: "browser-dictation", sessionKey: env.getBrowserSessionKey() }
         : env.getTarget();
     } catch (err) {
-      publish("error", `OpenCode-Eingabefeld nicht erreichbar: ${err.message || err.name || "Unbekannter Fehler"}`);
+      publish("error", t("OpenCode-Eingabefeld nicht erreichbar: %1", err.message || err.name || t("Unbekannter Fehler")));
       return;
     }
     if (!target) {
-      publish("error", "Bitte zuerst einen Chat mit Texteingabefeld öffnen.");
+      publish("error", t("Bitte zuerst einen Chat mit Texteingabefeld öffnen."));
       return;
     }
 
@@ -782,11 +789,11 @@ function createRecorder(env) {
       started: false, stopping: false, normalStop: false, startTime: now(), stopAt: null };
     if (destination === "browser") own.browserCapture = new AbortController();
     currentTake = own;
-    publish("preparing", "Mikrofon startet …");
+    publish("preparing", t("Mikrofon startet …"));
     const startTimeout = timeout(() => {
       if (!isLive(currentGen) || phase !== "preparing") return;
-      const step = ({ 0: "Browserfeld", 1: "OpenCode", 2: "Systemton", 3: "Mikrofonzugriff", 4: "Aufnahmestart", 5: "Kurzpuffer" })[diagnostic.stage];
-      discard(`Mikrofonstart abgebrochen: ${step} antwortet nicht rechtzeitig. Keine Aufnahme gesendet.`, "error", "start_timeout");
+      const step = ({ 0: t("Browserfeld"), 1: "OpenCode", 2: t("Systemton"), 3: t("Mikrofonzugriff"), 4: t("Aufnahmestart"), 5: t("Kurzpuffer") })[diagnostic.stage];
+      discard(t("Mikrofonstart abgebrochen: %1 antwortet nicht rechtzeitig. Keine Aufnahme gesendet.", step), "error", "start_timeout");
     }, VOICE_START_WAIT_MS);
 
     try {
@@ -794,11 +801,11 @@ function createRecorder(env) {
         diagnostic.stage = 0;
         diagnostic.stageAt = now();
         own.browserPort = env.getBrowserPort();
-        if (!own.browserPort || !target.sessionKey) throw new Error("Browser-Diktat ist hier nicht verfügbar.");
+        if (!own.browserPort || !target.sessionKey) throw new Error(t("Browser-Diktat ist hier nicht verfügbar."));
         own.browserLease = await own.browserPort.capture(own.browserCapture.signal);
         if (!liveTake(own)) { revokeBrowserTarget(own); return; }
-        if (!own.browserLease) throw new Error("Kein beschreibbares Browserfeld für dieses Diktat gebunden.");
-        if (!originalTarget(own)) throw new Error("Browserfeld vor Aufnahmestart gewechselt.");
+        if (!own.browserLease) throw new Error(t("Kein beschreibbares Browserfeld für dieses Diktat gebunden."));
+        if (!originalTarget(own)) throw new Error(t("Browserfeld vor Aufnahmestart gewechselt."));
         diagnostic.stage = 1;
         diagnostic.stageAt = now();
       }
@@ -817,13 +824,13 @@ function createRecorder(env) {
       own.strictTarget = attempt.strictTarget === true;
       own.native = !own.strictTarget && env.localRecoveryRequired === true;
       trackRetry(own);
-      if (!originalTarget(own)) throw new Error("Diktatziel während Start geändert. Kein Mikrofonstart.");
+      if (!originalTarget(own)) throw new Error(t("Diktatziel während Start geändert. Kein Mikrofonstart."));
 
       const mediaDevices = env.mediaDevices || globalThis.navigator?.mediaDevices;
       const MediaRecorderClass = env.MediaRecorder || globalThis.MediaRecorder;
 
       if (!mediaDevices?.getUserMedia || !MediaRecorderClass) {
-        throw new Error("Mikrofonaufnahme wird von dieser Umgebung nicht unterstützt.");
+        throw new Error(t("Mikrofonaufnahme wird von dieser Umgebung nicht unterstützt."));
       }
 
       const preferredMimes = [
@@ -836,7 +843,7 @@ function createRecorder(env) {
         MediaRecorderClass.isTypeSupported ? MediaRecorderClass.isTypeSupported(mime) : true
       ) || "audio/webm";
 
-      if (typeof env.recovery !== "function") throw new Error("Aufnahmesicherung fehlt; Aufnahme nicht gestartet.");
+      if (typeof env.recovery !== "function") throw new Error(t("Aufnahmesicherung fehlt; Aufnahme nicht gestartet."));
       own.mime = mimeType.split(";")[0];
       const recoveryAt = now();
       if (own.native || (env.backgroundBuffer === true && !own.strictTarget && typeof env.createBuffer === "function")) {
@@ -854,7 +861,7 @@ function createRecorder(env) {
         try {
           take = await (env.createBuffer ? env.createBuffer(own.mime, startDeadlineAt) : env.recovery("create", { mime: own.mime }));
         } finally { startup.recoveryCreateMs = Math.max(0, now() - recoveryAt); }
-        if (!take?.id || take.mime !== own.mime) throw new Error("Aufnahmesicherung nicht bestätigt.");
+        if (!take?.id || take.mime !== own.mime) throw new Error(t("Aufnahmesicherung nicht bestätigt."));
         own.id = take.id;
         own.retry.id = take.id;
         if (!isLive(currentGen)) { await finishTake(own); return; }
@@ -864,7 +871,7 @@ function createRecorder(env) {
       const duckAt = now();
       diagnostic.stage = 2; diagnostic.stageAt = duckAt;
       if (!await acquireOutput(currentGen, startup)) return;
-      if (own.browserCapture && !originalTarget(own)) throw new Error("Browserfeld vor Aufnahmestart gewechselt.");
+      if (own.browserCapture && !originalTarget(own)) throw new Error(t("Browserfeld vor Aufnahmestart gewechselt."));
       startup.duckAcquireMs = Math.max(0, now() - duckAt);
       const mediaAt = now();
       diagnostic.stage = 3; diagnostic.stageAt = mediaAt;
@@ -875,11 +882,11 @@ function createRecorder(env) {
         return;
       }
       stream = acquiredStream;
-      if (own.browserCapture && !originalTarget(own)) throw new Error("Browserfeld vor Aufnahmestart gewechselt.");
+      if (own.browserCapture && !originalTarget(own)) throw new Error(t("Browserfeld vor Aufnahmestart gewechselt."));
 
       const mediaRec = new MediaRecorderClass(stream, { mimeType, audioBitsPerSecond: 64000 });
       recorder = mediaRec;
-      if ((mediaRec.mimeType || mimeType).split(";")[0] !== own.mime) throw new Error("Aufnahmeformat geändert.");
+      if ((mediaRec.mimeType || mimeType).split(";")[0] !== own.mime) throw new Error(t("Aufnahmeformat geändert."));
       own.startTime = now();
       const maxBytes = Math.min(attempt.maxBytes || 6291456, 6291456);
 
@@ -888,7 +895,7 @@ function createRecorder(env) {
         if (!event.data?.size || own.finishing || own.failed) return;
         const chunk = event.data;
         if (voiceAdmitChunk(own, chunk, maxBytes) === "keep") {
-          if (liveTake(own)) keepRecording("Aufnahmegrenze erreicht. Vorhandene Aufnahme wird erkannt.", "take_limit");
+          if (liveTake(own)) keepRecording(t("Aufnahmegrenze erreicht. Vorhandene Aufnahme wird erkannt."), "take_limit");
           return;
         }
         const seq = own.seq++;
@@ -906,19 +913,19 @@ function createRecorder(env) {
           own.writeFailed = true;
           if (own.backgroundBuffer) return; // The bounded recording in memory remains usable.
           own.reason = own.reason || "persistence_failed";
-          if (liveTake(own) && !own.stopping && !own.finishing) keepRecording("Speicherfehler. Vorhandene Aufnahme wird erkannt.", "persistence_failed");
+          if (liveTake(own) && !own.stopping && !own.finishing) keepRecording(t("Speicherfehler. Vorhandene Aufnahme wird erkannt."), "persistence_failed");
         });
       };
 
       mediaRec.onerror = () => {
-        if (isLive(currentGen)) keepRecording("Mikrofonaufnahme fehlgeschlagen. Vorhandene Aufnahme wird erkannt.", "recorder_error");
+        if (isLive(currentGen)) keepRecording(t("Mikrofonaufnahme fehlgeschlagen. Vorhandene Aufnahme wird erkannt."), "recorder_error");
       };
 
       mediaRec.onstop = () => finishStopped(own, !own.stopping ? "recorder_ended" : undefined);
 
       for (const track of acquiredStream.getAudioTracks?.() || acquiredStream.getTracks())
         track.addEventListener?.("ended", () => {
-          if (liveTake(own) && !own.stopping) keepRecording("Mikrofon getrennt. Vorhandene Aufnahme wird erkannt.", "device_lost");
+          if (liveTake(own) && !own.stopping) keepRecording(t("Mikrofon getrennt. Vorhandene Aufnahme wird erkannt."), "device_lost");
         });
 
       const recorderAt = now();
@@ -928,7 +935,7 @@ function createRecorder(env) {
       startup.recorderStartMs = Math.max(0, now() - recorderAt);
       startup.postBeginMs = Math.max(0, startupNow() - diagnostic.beginCompleteAt);
       startup.startToRecordingMs = Math.max(0, now() - startIssuedAt);
-      publish("recording", "Mikrofon nimmt auf · erneut drücken zum Beenden.");
+      publish("recording", t("Mikrofon nimmt auf · erneut drücken zum Beenden."));
 
       if (stopRequested) {
         stopRequested = false;
@@ -943,7 +950,7 @@ function createRecorder(env) {
       if (limitMs > 0) {
         timer = timeout(() => {
           if (isLive(currentGen) && mediaRec.state === "recording") {
-            keepRecording("Eingestellte Aufnahmezeit erreicht. Vorhandene Aufnahme wird erkannt.", "user_limit");
+            keepRecording(t("Eingestellte Aufnahmezeit erreicht. Vorhandene Aufnahme wird erkannt."), "user_limit");
           }
         }, limitMs);
       }
@@ -951,8 +958,8 @@ function createRecorder(env) {
       if (isLive(currentGen)) {
         discard(
           err.name === "NotAllowedError"
-            ? "Mikrofonzugriff wurde vom System/Browser verweigert."
-            : err.message || "Mikrofon konnte nicht geöffnet werden.",
+            ? t("Mikrofonzugriff wurde vom System/Browser verweigert.")
+            : err.message || t("Mikrofon konnte nicht geöffnet werden."),
           "error", "start_failed"
         );
       }
@@ -970,7 +977,7 @@ function createRecorder(env) {
       own.stopping = true;
       if (reason) {
         own.reason ||= reason;
-        own.limitNote ||= "Aufnahme unerwartet beendet. Vorhandener Ton wird erkannt.";
+        own.limitNote ||= t("Aufnahme unerwartet beendet. Vorhandener Ton wird erkannt.");
       }
     }
     // Never release a newer take's tracks, timer, lease, ticket or target.
@@ -994,7 +1001,7 @@ function createRecorder(env) {
       own.stopping = true;
       const stoppingRecorder = recorder;
       if (stoppingRecorder.state === "inactive") own.reason ||= "recorder_ended";
-      publish("saving", "Aufnahme wird beendet …");
+      publish("saving", t("Aufnahme wird beendet …"));
       releaseOutput();
       waitForStop(own);
       try {
@@ -1015,7 +1022,7 @@ function createRecorder(env) {
     trackRetry(own, previousRetry);
     currentTake = own; target = recoveredTarget; ticket = null; controller = null;
     env.onRecoveryStart?.(); // Suppress any pending AutoSend BEFORE awaiting or inserting.
-    publish("saving", "Gesicherte Aufnahme wird lokal geprüft …");
+    publish("saving", t("Gesicherte Aufnahme wird lokal geprüft …"));
     try {
       const meta = await recovery(own, "prepare", { take: id, ...(own.native ? {} : { confirm: true }), confirmPartial });
       const expected = own.retry.saved;
@@ -1046,7 +1053,7 @@ function createRecorder(env) {
       if (blob.size !== meta.bytes) throw new Error("recovery_size_mismatch");
       await sendTake(own, blob);
     } catch {
-      if (liveTake(own)) discard("Wiederverarbeitung nicht bestätigt. Gesicherte Aufnahme bleibt erhalten.", "error", "reprocess_failed");
+      if (liveTake(own)) discard(t("Wiederverarbeitung nicht bestätigt. Gesicherte Aufnahme bleibt erhalten."), "error", "reprocess_failed");
     } finally {
       closeTicket(own); own.chunks = [];
       own.retry.settling = false;
@@ -1079,19 +1086,19 @@ function createRecorder(env) {
     },
     browserPortChanged(port) {
       if (target?.kind === "browser" && currentTake.browserPort && currentTake.browserPort !== port) {
-        discard("Ursprüngliches Browserfeld nicht mehr verfügbar.", "error", "target_changed");
+        discard(t("Ursprüngliches Browserfeld nicht mehr verfügbar."), "error", "target_changed");
       }
     },
     targetChanged(newKey) {
       if (target?.kind === "browser") {
         if (target.sessionKey !== newKey) {
-          discard("Ursprüngliches Browserfeld nicht mehr verfügbar.", "error", "target_changed");
+          discard(t("Ursprüngliches Browserfeld nicht mehr verfügbar."), "error", "target_changed");
         }
         return;
       }
       if ((currentTake?.strictTarget || currentTake?.recovered || currentTake?.partial) &&
           target && (target.kind === "question" ? target.sessionKey : target.key) !== newKey) {
-        discard("Diktatziel geändert. Serverauftrag abgebrochen.", "error", "target_changed");
+        discard(t("Diktatziel geändert. Serverauftrag abgebrochen."), "error", "target_changed");
         return;
       }
       if (newKey && target) {
@@ -1158,35 +1165,35 @@ function matchesShortcut(e, shortcutStr) {
   );
 }
 
-function formatShortcutReadable(shortcutStr) {
-  if (!shortcutStr) return "Nicht festgelegt";
+function formatShortcutReadable(shortcutStr, t = voiceGerman) {
+  if (!shortcutStr) return t("Nicht festgelegt");
   return shortcutStr
     .toLowerCase()
     .split("+")
     .map((part) => {
       part = part.trim();
-      if (["ctrl", "control", "strg"].includes(part)) return "Strg";
-      if (["shift", "umschalt"].includes(part)) return "Umschalt";
+      if (["ctrl", "control", "strg"].includes(part)) return t("Strg");
+      if (["shift", "umschalt"].includes(part)) return t("Umschalt");
       if (part === "alt") return "Alt";
       if (["cmd", "meta"].includes(part)) return "Cmd";
-      if (["arrowup", "pfeiloben", "pfeil-oben"].includes(part)) return "Pfeiltaste Oben";
-      if (["arrowdown", "pfeilunten", "pfeil-unten"].includes(part)) return "Pfeiltaste Unten";
-      if (["arrowleft", "pfeillinks", "pfeil-links"].includes(part)) return "Pfeiltaste Links";
-      if (["arrowright", "pfeilrechts", "pfeil-rechts"].includes(part)) return "Pfeiltaste Rechts";
-      if (["pfeiltasten", "arrow", "arrows"].includes(part)) return "Beliebige Pfeiltaste";
-      if (part === "intlbackslash") return "< > (neben Umschalt)";
-      if (part === "space") return "Leertaste";
-      if (part === "enter") return "Eingabe (Enter)";
+      if (["arrowup", "pfeiloben", "pfeil-oben"].includes(part)) return t("Pfeiltaste Oben");
+      if (["arrowdown", "pfeilunten", "pfeil-unten"].includes(part)) return t("Pfeiltaste Unten");
+      if (["arrowleft", "pfeillinks", "pfeil-links"].includes(part)) return t("Pfeiltaste Links");
+      if (["arrowright", "pfeilrechts", "pfeil-rechts"].includes(part)) return t("Pfeiltaste Rechts");
+      if (["pfeiltasten", "arrow", "arrows"].includes(part)) return t("Beliebige Pfeiltaste");
+      if (part === "intlbackslash") return t("< > (neben Umschalt)");
+      if (part === "space") return t("Leertaste");
+      if (part === "enter") return t("Eingabe (Enter)");
       if (part === "tab") return "Tab";
-      if (part === "backspace") return "Rücktaste";
-      if (part === "capslock") return "Feststelltaste";
+      if (part === "backspace") return t("Rücktaste");
+      if (part === "capslock") return t("Feststelltaste");
       if (part === "escape" || part === "esc") return "Esc";
-      if (part === "insert") return "Einfg";
-      if (part === "delete") return "Entf";
-      if (part === "home") return "Pos 1";
-      if (part === "end") return "Ende";
-      if (part === "pageup") return "Bild Auf";
-      if (part === "pagedown") return "Bild Ab";
+      if (part === "insert") return t("Einfg");
+      if (part === "delete") return t("Entf");
+      if (part === "home") return t("Pos 1");
+      if (part === "end") return t("Ende");
+      if (part === "pageup") return t("Bild Auf");
+      if (part === "pagedown") return t("Bild Ab");
       return part.toUpperCase();
     })
     .join(" + ");
@@ -1219,12 +1226,12 @@ function matchesVoiceAction(e, binding, settings = {}) {
   }
   return true;
 }
-function voiceBindingIssue(settings) {
-  const labels = { shortcut: "Diktat-Taste", lockKey: "Einrast-Taste", cancelKey: "Abbrechen-Taste" };
+function voiceBindingIssue(settings, t = voiceGerman) {
+  const labels = { shortcut: t("Diktat-Taste"), lockKey: t("Einrast-Taste"), cancelKey: t("Abbrechen-Taste") };
   for (const name of Object.keys(labels)) {
     const value = settings[name], parts = voiceBindingParts(value);
-    if (typeof value !== "string" || value.length > 160 || /(^\+|\+$|\+\+)/.test(value) || new Set(parts).size !== parts.length || parts.filter(s => !VOICE_MODIFIERS[s]).length > 1) return `${labels[name]}: ungültige Tastenbelegung.`;
-    if (name !== "shortcut" && parts.length && !voiceBindingKey(value)) return `${labels[name]}: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.`;
+    if (typeof value !== "string" || value.length > 160 || /(^\+|\+$|\+\+)/.test(value) || new Set(parts).size !== parts.length || parts.filter(s => !VOICE_MODIFIERS[s]).length > 1) return t("%1: ungültige Tastenbelegung.", labels[name]);
+    if (name !== "shortcut" && parts.length && !voiceBindingKey(value)) return t("%1: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.", labels[name]);
   }
   // Compare actual event intersections, including PTT modifiers and the old arrow group.
   const candidates = [settings.shortcut, settings.lockKey, settings.cancelKey].map(voiceBindingKey).filter(Boolean);
@@ -1232,10 +1239,10 @@ function voiceBindingIssue(settings) {
   for (const key of candidates) for (let mask = 0; mask < 16; mask++) {
     const e = { key, code: key, ctrlKey: !!(mask & 1), shiftKey: !!(mask & 2), altKey: !!(mask & 4), metaKey: !!(mask & 8) };
     const lock = matchesVoiceAction(e, settings.lockKey, settings), cancel = matchesVoiceAction(e, settings.cancelKey, settings);
-    if (lock && cancel) return "Einrast- und Abbrechen-Taste müssen verschieden sein.";
+    if (lock && cancel) return t("Einrast- und Abbrechen-Taste müssen verschieden sein.");
     const startParts = voiceBindingParts(settings.shortcut);
     const start = voiceBindingKey(settings.shortcut) && voiceKeyMatches(e, voiceBindingKey(settings.shortcut)) && ["ctrl", "shift", "alt", "meta"].every(mod => startParts.includes(mod) === e[`${mod}Key`]);
-    if (start && (lock || cancel)) return "Diktat-Taste und Aktionstasten müssen verschieden sein.";
+    if (start && (lock || cancel)) return t("Diktat-Taste und Aktionstasten müssen verschieden sein.");
   }
   return "";
 }
@@ -1249,64 +1256,74 @@ function voiceMenuCheck(service, model, endpoint, local, now = Date.now()) {
   if (now - time > 120000 || time > now + 5000) return { state: "stale", model, checkedAt: check.checkedAt, message: "Letzte Prüfung ist nicht mehr aktuell." };
   return check;
 }
-function voiceMenuCheckLabel(check) {
+function voiceMenuCheckLabel(check, t = voiceGerman) {
   const time = Date.parse(check?.checkedAt || "");
-  return Number.isFinite(time) ? "Letzte Prüfung: " + new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+  return Number.isFinite(time) ? t("Letzte Prüfung: ") + new Date(time).toLocaleTimeString(t("locale"), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 }
 function voiceMenuCheckMatches(job, revision, provider, model, endpoint) {
   return job.revision === revision && job.provider === provider && job.model === model && job.endpoint === endpoint;
 }
 
-function serviceIndicator(service, verification) {
-  if (!service) return { tone: "is-error", label: "Kein Dienst gewählt" };
-  if (verification?.state === "checking") return { tone: "is-warning", label: "Verbindung wird getestet …" };
-  if (verification?.state === "stale") return { tone: "is-warning", label: "Prüfung veraltet" };
+function serviceIndicator(service, verification, t = voiceGerman) {
+  if (!service) return { tone: "is-error", label: t("Kein Dienst gewählt") };
+  if (verification?.state === "checking") return { tone: "is-warning", label: t("Verbindung wird getestet …") };
+  if (verification?.state === "stale") return { tone: "is-warning", label: t("Prüfung veraltet") };
   if (verification?.state === "failed") {
-    if (verification.code === "key_missing") return { tone: "is-missing", label: "Kein API-Schlüssel" };
-    if (verification.code === "model_unavailable") return { tone: "is-warning", label: "API erreichbar · Modell fehlt" };
-    return { tone: "is-error", label: verification.httpStatus ? `Fehler (HTTP ${verification.httpStatus})` : "Fehler" };
+    if (verification.code === "key_missing") return { tone: "is-missing", label: t("Kein API-Schlüssel") };
+    if (verification.code === "model_unavailable") return { tone: "is-warning", label: t("API erreichbar · Modell fehlt") };
+    return { tone: "is-error", label: verification.httpStatus ? t("Fehler (HTTP %1)", verification.httpStatus) : t("Fehler") };
   }
   if (verification?.state === "access_ok") {
-    return { tone: "is-ok", label: "API-Zugang geprüft ✓" };
+    return { tone: "is-ok", label: t("API-Zugang geprüft ✓") };
   }
-  if (service.keyState === "unknown") return { tone: "is-warning", label: "Schlüsselstatus unbekannt" };
-  if (!service.keyPresent) return { tone: "is-missing", label: "Kein API-Schlüssel" };
-  return { tone: "is-warning", label: "Ungeprüft" };
+  if (service.keyState === "unknown") return { tone: "is-warning", label: t("Schlüsselstatus unbekannt") };
+  if (!service.keyPresent) return { tone: "is-missing", label: t("Kein API-Schlüssel") };
+  return { tone: "is-warning", label: t("Ungeprüft") };
 }
 
-function providerConfig(service, model, endpoint) {
-  if (!service?.id || !service.models?.length) throw new Error("Kein gültiger Diktierdienst ausgewählt.");
+function providerConfig(service, model, endpoint, t = voiceGerman) {
+  if (!service?.id || !service.models?.length) throw new Error(t("Kein gültiger Diktierdienst ausgewählt."));
   const selected = service.models.find((entry) => entry.id === model) || service.models[0];
   return { provider: service.id, model: selected.id, endpoint: service.id === "local" ? endpoint || service.endpoint || "" : "" };
 }
 
-async function useVoiceProvider(call, service, model, endpoint) {
-  const selection = providerConfig(service, model, endpoint);
+async function useVoiceProvider(call, service, model, endpoint, t = voiceGerman) {
+  const selection = providerConfig(service, model, endpoint, t);
   await call("configure", selection);
   const actual = await call("selection");
   if (actual?.provider !== selection.provider || actual?.model !== selection.model) {
-    throw new Error("Anbieterwechsel wurde nicht bestätigt. Bitte nicht diktieren, bevor Anbieter und Modell übereinstimmen.");
+    throw new Error(t("Anbieterwechsel wurde nicht bestätigt. Bitte nicht diktieren, bevor Anbieter und Modell übereinstimmen."));
   }
   return { ...actual, configured: service.id === "local" || service.keyPresent === true };
 }
 
-function voiceDockNotice(current, lastError) {
+function voiceDockNotice(current, lastError, t = voiceGerman) {
   if (["preparing", "recording", "saving", "transcribing"].includes(current.phase)) return null;
   const error = current.phase === "error" ? current.message : lastError;
-  return error ? { tone: "error", text: "Spracheingabe: " + String(error).slice(0, 1200) } : null;
+  return error ? { tone: "error", text: t("Spracheingabe: ") + String(error).slice(0, 1200) } : null;
+}
+
+const VOICE_WARNING_POPUPS_KEY = "opencode-voice.warning-popups";
+function voiceWarningPopupsEnabled() {
+  try { return globalThis.localStorage?.getItem(VOICE_WARNING_POPUPS_KEY) !== "off"; }
+  catch { return true; }
+}
+function showVoiceWarning(ctx, options) {
+  if (voiceWarningPopupsEnabled()) ctx.toast.show(options);
 }
 
 const voiceErrorEpisodes = new WeakMap();
 function reportVoiceState(ctx, setState, next) {
+  const t = voiceTranslator(ctx);
   setState(next);
   if (next.phase !== "error") voiceErrorEpisodes.delete(ctx);
   if (next.phase === "error") {
-    const signature = JSON.stringify([next.title || "Spracheingabe fehlgeschlagen", next.message]);
+    const signature = JSON.stringify([next.title || t("Spracheingabe fehlgeschlagen"), next.message]);
     if (voiceErrorEpisodes.get(ctx) === signature) return;
     voiceErrorEpisodes.set(ctx, signature);
-    ctx.toast.show({
+    showVoiceWarning(ctx, {
       variant: "error",
-      title: next.title || "Spracheingabe fehlgeschlagen",
+      title: next.title || t("Spracheingabe fehlgeschlagen"),
       description: next.message,
       persistent: false,
     });
@@ -1386,6 +1403,7 @@ const FREE_VOICE_SERVICES = ["groq", "mistral", "deepgram", "elevenlabs"];
 
 // 4. MAIN PLUGIN SETUP
 function setup(ctx) {
+  const t = voiceTranslator(ctx);
   const browserDictation = ctx.app.platform === "desktop" ? ctx.use(Contract.define("browser.dictation")) : null;
   const browserPort = () => {
     const live = browserDictation?.();
@@ -1414,7 +1432,7 @@ function setup(ctx) {
         })]);
       } catch (error) {
         if (attempt === waits.length || error?.message?.includes("recovery_take_superseded")) {
-          throw new Error("Lokale Diktatsicherung antwortet nicht.");
+          throw new Error(t("Lokale Diktatsicherung antwortet nicht."));
         }
       } finally { clearTimeout(timer); }
       await new Promise(resolve => setTimeout(resolve, waits[attempt]));
@@ -1422,7 +1440,7 @@ function setup(ctx) {
   }
   const [voiceState, setVoiceState] = createSignal({
     phase: "idle",
-    message: "Mikrofon bereit.",
+    message: t("Mikrofon bereit."),
   });
   const [configSnapshot, setConfigSnapshot] = createSignal(null);
   const [noticeDismissed, setNoticeDismissed] = createSignal(false);
@@ -1446,10 +1464,10 @@ function setup(ctx) {
     try {
       res = await ctx.client.rpc(Voice)[method](input, signal ? { signal } : undefined);
     } catch (err) {
-      throw new Error(`Sprachdienst-Fehler bei ${method}: ${err.message || err}`);
+      throw new Error(t("Sprachdienst-Fehler bei %1: %2", method, err.message || err));
     }
     if (!res || !res.ok) {
-      throw new Error(res?.error?.message || `Aufruf von ${method} fehlgeschlagen.`);
+      throw new Error(voiceRpcMessage(t, res?.error?.message) || t("Aufruf von %1 fehlgeschlagen.", method));
     }
     if (method === "transcribe" && res.data?.text?.trim() && res.data.provider) {
       const provider = res.data.provider;
@@ -1464,7 +1482,7 @@ function setup(ctx) {
   const statusLoader = createVoiceStatusLoader({
     read: signal => rpcCall("status", {}, signal),
     apply: data => { setConfigSnapshot(data); lastStatusError = null; },
-    failed: error => { lastStatusError = error.message || "OpenCode-Sprachstatus nicht erreichbar."; },
+    failed: error => { lastStatusError = voiceRpcMessage(t, error.message) || t("OpenCode-Sprachstatus nicht erreichbar."); },
   });
   onCleanup(() => statusLoader.invalidate());
   function fetchStatus() { return statusLoader.load(); }
@@ -1491,7 +1509,7 @@ function setup(ctx) {
   }
   function captureQuestionTarget(dock) {
     const input = findQuestionInput(dock);
-    if (!input) throw new Error('Bitte die Frage aufklappen und „Eigene Antwort“ öffnen.');
+    if (!input) throw new Error(t("Bitte die Frage aufklappen und „Eigene Antwort“ öffnen."));
     return { kind: "question", key: "voice-question-" + (++questionTargetSequence),
       input, dock, marker: questionMarker(dock), sessionKey: ctx.sessions.current()?.key || ctx.sessions.current()?.id || "active-composer" };
   }
@@ -1499,9 +1517,9 @@ function setup(ctx) {
     autoSendGate.suppress();
     activeDialog = ctx.dialogs.open((dlg) => {
       onCleanup(() => { activeDialog = null; });
-      return el(ctx.ui.Dialog, { title: "Diktat erhalten", size: "normal", children: [
-        el("p", { children: "Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten." }),
-        el("textarea", { value: text, rows: 6, "aria-label": "Erhaltenes Diktat", style: { width: "100%" } }),
+      return el(ctx.ui.Dialog, { title: t("Diktat erhalten"), size: "normal", children: [
+        el("p", { children: t("Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten.") }),
+        el("textarea", { value: text, rows: 6, "aria-label": t("Erhaltenes Diktat"), style: { width: "100%" } }),
         el(ctx.ui.Button, { children: "Schließen", onClick: () => dlg.close() }),
       ] });
     });
@@ -1544,7 +1562,7 @@ function setup(ctx) {
           if (buttons.length === 1) buttons[0].click();
         } finally {
           pendingQuestionTarget = null;
-          if (voiceState().phase === "done") setVoiceState({ phase: "done", message: "Diktat eingefügt." });
+          if (voiceState().phase === "done") setVoiceState({ phase: "done", message: t("Diktat eingefügt.") });
           syncDockUI();
         }
       }, AUTO_SEND_DELAY_MS);
@@ -1583,6 +1601,7 @@ function setup(ctx) {
     const [selectedModel, setSelectedModel] = createSignal("");
     const [enteredKey, setEnteredKey] = createSignal("");
     const [localEndpoint, setLocalEndpoint] = createSignal("http://127.0.0.1:8000/v1/audio/transcriptions");
+    const [warningPopups, setWarningPopups] = createSignal(voiceWarningPopupsEnabled());
     const [statusMsg, setStatusMsg] = createSignal("");
     const [menuLoadError, setMenuLoadError] = createSignal("");
     const [isBusy, setIsBusy] = createSignal(false);
@@ -1601,7 +1620,7 @@ function setup(ctx) {
     let menuClosed = false;
     async function settingsCall(method, input, controller = new AbortController()) {
       const mutation = ["configure", "saveKey", "deleteKey", "routing"].includes(method);
-      if (mutation && settingsWritePending) throw new Error("Vorherige Änderung noch unbestätigt. Kein erneutes Speichern gestartet; bitte auf Rückgabe warten.");
+      if (mutation && settingsWritePending) throw new Error(t("Vorherige Änderung noch unbestätigt. Kein erneutes Speichern gestartet; bitte auf Rückgabe warten."));
       if (mutation) settingsWritePending = true;
       let timer;
       const pending = Promise.resolve().then(() => rpcCall(method, input, controller.signal));
@@ -1611,8 +1630,8 @@ function setup(ctx) {
           timer = setTimeout(() => {
             if (!mutation) controller.abort();
             reject(new Error(mutation
-              ? "Änderung nach fünf Sekunden noch nicht bestätigt. Sie kann bereits gespeichert sein; kein automatischer Neuversuch."
-              : "Anzeige oder Zugangstest nach fünf Sekunden ohne Antwort beendet. Menü bleibt bedienbar."));
+              ? t("Änderung nach fünf Sekunden noch nicht bestätigt. Sie kann bereits gespeichert sein; kein automatischer Neuversuch.")
+              : t("Anzeige oder Zugangstest nach fünf Sekunden ohne Antwort beendet. Menü bleibt bedienbar.")));
           }, 5000);
         })]);
       } finally { clearTimeout(timer); }
@@ -1623,7 +1642,7 @@ function setup(ctx) {
       const value = combo.trim().toLowerCase();
       providerTouched = true;
       const proposed = { shortcut: shortcutInput(), lockKey: lockKeyInput(), cancelKey: cancelKeyInput(), pushToTalk: pushToTalkEnabled(), [target]: value };
-      const issue = voiceBindingIssue(proposed);
+      const issue = voiceBindingIssue(proposed, t);
       if (issue) { setStatusMsg(issue); return; }
       setIsBusy(true);
       try {
@@ -1632,9 +1651,9 @@ function setup(ctx) {
         else if (target === "lockKey") setLockKeyInput(value);
         else setCancelKeyInput(value);
         await fetchStatus();
-        setStatusMsg("✓ Taste gespeichert: " + formatShortcutReadable(value));
+        setStatusMsg(t("✓ Taste gespeichert: ") + formatShortcutReadable(value, t));
       } catch (err) {
-        setStatusMsg("Fehler: " + err.message);
+        setStatusMsg(t("Fehler: ") + err.message);
       } finally { setIsBusy(false); }
     }
 
@@ -1651,7 +1670,7 @@ function setup(ctx) {
         if (e.key === "Escape") {
           setRecordingTarget(null);
           setPendingModifiers("");
-          setStatusMsg("Tastenaufnahme abgebrochen.");
+          setStatusMsg(t("Tastenaufnahme abgebrochen."));
           return;
         }
 
@@ -1728,8 +1747,8 @@ function setup(ctx) {
       if (service) setServiceChecks(previous => ({ ...previous, [service.id]: { state: "unverified", model: selectedModel(), endpoint: localEndpoint() } }));
     }
     const currentCheck = () => voiceMenuCheck(currentService(), selectedModel(), localEndpoint(), serviceChecks()[currentService()?.id], checkNow());
-    const currentIndicator = () => serviceIndicator(currentService(), currentCheck());
-    const accessDetails = () => currentCheck()?.message || (!currentService() && menuLoadError()) || "";
+    const currentIndicator = () => serviceIndicator(currentService(), currentCheck(), t);
+    const accessDetails = () => voiceRpcMessage(t, currentCheck()?.message) || (!currentService() && menuLoadError()) || "";
 
     async function checkConnection() {
       const service = currentService();
@@ -1761,7 +1780,7 @@ function setup(ctx) {
     async function selectProvider(id) {
       if (isBusy()) return;
       providerTouched = true;
-      if (!recorderBusy()) setVoiceState({ phase: "idle", message: "Mikrofon bereit." });
+      if (!recorderBusy()) setVoiceState({ phase: "idle", message: t("Mikrofon bereit.") });
       setSelectedProvider(id);
       invalidateMenuCheck();
       setEnteredKey("");
@@ -1769,21 +1788,21 @@ function setup(ctx) {
       if (s) {
         const active = configSnapshot()?.provider === s.id;
         const model = s.id === "groq" && !active ? "whisper-large-v3-turbo" : s.currentModel;
-        setSelectedModel(providerConfig(s, model).model);
+        setSelectedModel(providerConfig(s, model, undefined, t).model);
       }
       if (!s?.keyPresent) {
-        setStatusMsg("Auswahl noch nicht aktiv. Schlüssel eintragen und speichern, um diesen Anbieter zu verwenden.");
+        setStatusMsg(t("Auswahl noch nicht aktiv. Schlüssel eintragen und speichern, um diesen Anbieter zu verwenden."));
         void checkConnection();
         return;
       }
       setIsBusy(true);
       try {
-        const actual = await useVoiceProvider(settingsCall, s, selectedModel(), localEndpoint());
+        const actual = await useVoiceProvider(settingsCall, s, selectedModel(), localEndpoint(), t);
         setConfigSnapshot(previous => ({ ...previous, ...actual }));
         setSelectedModel(actual.model);
-        setStatusMsg(`${s.name} · ${actual.model}: Auswahl gespeichert.`);
+        setStatusMsg(t("%1 · %2: Auswahl gespeichert.", s.name, actual.model));
       } catch (err) {
-        setStatusMsg(`Anbieterwechsel fehlgeschlagen: ${err.message}`);
+        setStatusMsg(t("Anbieterwechsel fehlgeschlagen: %1", err.message));
       } finally {
         setIsBusy(false);
         void checkConnection();
@@ -1791,7 +1810,7 @@ function setup(ctx) {
     }
 
     onMount(async () => {
-      setStatusMsg("Einstellungen werden im Hintergrund geladen …");
+      setStatusMsg(t("Einstellungen werden im Hintergrund geladen …"));
       const data = await fetchStatus();
       if (menuClosed || providerTouched) return;
       if (data) {
@@ -1799,7 +1818,7 @@ function setup(ctx) {
         const s = menuServices().find(x => x.id === active);
         setSelectedProvider(s?.id || "");
         if (s && !providerTouched) {
-          setSelectedModel(providerConfig(s, s.currentModel, s.endpoint).model);
+          setSelectedModel(providerConfig(s, s.currentModel, s.endpoint, t).model);
           if (s.endpoint) setLocalEndpoint(s.endpoint);
         }
         setShortcutInput(data.shortcut || "ctrl+shift+d");
@@ -1808,11 +1827,11 @@ function setup(ctx) {
         setPushToTalkEnabled(!!data.pushToTalk);
         setHoppingEnabled(!!data.hopping);
         setStatusMsg("");
-        if (!s) setMenuLoadError("Der bisherige Dienst steht nicht mehr zur Auswahl. Deine gespeicherte Auswahl bleibt erhalten, bis du aktiv wechselst.");
+        if (!s) setMenuLoadError(t("Der bisherige Dienst steht nicht mehr zur Auswahl. Deine gespeicherte Auswahl bleibt erhalten, bis du aktiv wechselst."));
         void checkConnection();
       } else {
         setStatusMsg("");
-        setMenuLoadError(lastStatusError || "Status nicht verfügbar. Bitte später erneut öffnen.");
+        setMenuLoadError(lastStatusError || t("Status nicht verfügbar. Bitte später erneut öffnen."));
       }
     });
 
@@ -1823,22 +1842,22 @@ function setup(ctx) {
       const keyVal = enteredKey().trim();
       if (!keyVal) return;
 
-      if (!recorderBusy()) setVoiceState({ phase: "idle", message: "Mikrofon bereit." });
+      if (!recorderBusy()) setVoiceState({ phase: "idle", message: t("Mikrofon bereit.") });
       setIsBusy(true);
       try {
         await settingsCall("saveKey", { provider: s.id, key: keyVal });
         setEnteredKey("");
         // Legacy saveKey changes provider but retains its previous model. Repair the
         // complete pair through the existing configure RPC before reporting success.
-        const actual = await useVoiceProvider(settingsCall, s, selectedModel(), localEndpoint());
+        const actual = await useVoiceProvider(settingsCall, s, selectedModel(), localEndpoint(), t);
         setConfigSnapshot(previous => ({ ...previous, ...actual }));
         setSelectedProvider(actual.provider);
         setSelectedModel(actual.model);
         setConfigSnapshot(previous => ({ ...previous, services: previous.services?.map(service => service.id === s.id ? { ...service, keyPresent: true, keyState: "present", connection: null } : service) }));
         await fetchStatus();
-        setStatusMsg(`Schlüssel gespeichert · ${s.name}.`);
+        setStatusMsg(t("Schlüssel gespeichert · %1.", s.name));
       } catch (err) {
-        setStatusMsg(`Fehler: ${err.message}`);
+        setStatusMsg(t("Fehler: %1", err.message));
       } finally {
         setIsBusy(false);
         void checkConnection();
@@ -1849,7 +1868,7 @@ function setup(ctx) {
       providerTouched = true;
       const s = currentService();
       if (!s) return;
-      if (!recorderBusy()) setVoiceState({ phase: "idle", message: "Mikrofon bereit." });
+      if (!recorderBusy()) setVoiceState({ phase: "idle", message: t("Mikrofon bereit.") });
       setIsBusy(true);
       try {
         await settingsCall("deleteKey", { provider: s.id });
@@ -1857,7 +1876,7 @@ function setup(ctx) {
         await fetchStatus();
         setStatusMsg(`Schlüssel für ${s.name} entfernt.`);
       } catch (err) {
-        setStatusMsg(`Fehler: ${err.message}`);
+        setStatusMsg(t("Fehler: %1", err.message));
       } finally {
         setIsBusy(false);
         void checkConnection();
@@ -1870,7 +1889,7 @@ function setup(ctx) {
       setIsBusy(true);
       try {
         await settingsCall("configure", {
-          ...(s && configSnapshot()?.provider === s.id ? providerConfig(s, selectedModel(), localEndpoint()) : {}),
+          ...(s && configSnapshot()?.provider === s.id ? providerConfig(s, selectedModel(), localEndpoint(), t) : {}),
           shortcut: shortcutInput().trim().toLowerCase() || "ctrl+shift+d",
           lockKey: lockKeyInput().trim().toLowerCase(),
           cancelKey: cancelKeyInput().trim().toLowerCase(),
@@ -1881,13 +1900,13 @@ function setup(ctx) {
         const actual = await fetchStatus();
         if (!actual) return;
         setStatusMsg(actual.hopping
-          ? "Einstellungen übernommen. Automatisches Ausweichen ist an."
-          : "Einstellungen übernommen.");
+          ? t("Einstellungen übernommen. Automatisches Ausweichen ist an.")
+          : t("Einstellungen übernommen."));
         setTimeout(() => {
           if (props.onDone) props.onDone();
         }, 400);
       } catch (err) {
-        setStatusMsg(`Fehler: ${err.message}`);
+        setStatusMsg(t("Fehler: %1", err.message));
       } finally {
         setIsBusy(false);
       }
@@ -1902,7 +1921,7 @@ function setup(ctx) {
         await settingsCall("routing", { hoppingPolicy: "free-only-v2", freeProviders: ids,
           ...(confirmed ? { confirmFreeProvider: service.id } : {}) });
         await fetchStatus();
-        setStatusMsg(confirmed ? "Gratis-Konto für diesen Schlüssel bestätigt." : "Gratis-Bestätigung entfernt.");
+        setStatusMsg(confirmed ? t("Gratis-Konto für diesen Schlüssel bestätigt.") : t("Gratis-Bestätigung entfernt."));
       } catch (error) {
         setStatusMsg(error.message);
       } finally {
@@ -1917,34 +1936,34 @@ function setup(ctx) {
         el("div", { class: "voice-keybind-wrapper", children: [
           el("button", {
             type: "button",
-            "aria-label": label + " ändern",
+            "aria-label": label + t(" ändern"),
             get disabled() { return isBusy(); },
             get class() { return "voice-keybind-btn " + (recordingTarget() === target ? "is-recording" : ""); },
             onClick: () => { setRecordingTarget(recordingTarget() === target ? null : target); setPendingModifiers(""); },
             children: [
               el("span", { class: "voice-keybind-label", get children() {
-                if (recordingTarget() === target) return pendingModifiers() ? formatShortcutReadable(pendingModifiers()) + " + Taste drücken …" : "Taste drücken … (Esc = Abbrechen)";
-                return formatShortcutReadable(value());
+                if (recordingTarget() === target) return pendingModifiers() ? formatShortcutReadable(pendingModifiers(), t) + t(" + Taste drücken …") : t("Taste drücken … (Esc = Abbrechen)");
+                return formatShortcutReadable(value(), t);
               } }),
-              el("span", { class: "voice-keybind-hint", get children() { return recordingTarget() === target ? "Tastenauswahl aktiv" : "Klick = Ändern"; } }),
+              el("span", { class: "voice-keybind-hint", get children() { return recordingTarget() === target ? t("Tastenauswahl aktiv") : t("Klick = Ändern"); } }),
             ],
           }),
           target !== "shortcut" ? el("button", {
-            type: "button", class: "voice-clear-key", children: "✕", title: label + " entfernen", "aria-label": label + " entfernen", get disabled() { return isBusy() || !value(); },
+            type: "button", class: "voice-clear-key", children: "✕", title: label + t(" entfernen"), "aria-label": label + t(" entfernen"), get disabled() { return isBusy() || !value(); },
             onClick: () => { setRecordingTarget(null); setPendingModifiers(""); void saveBinding(target, ""); },
           }) : null,
         ] }),
       ] });
     }
 
-    function optionRow(title, description, checked, onChange) {
+    function optionRow(title, description, checked, onChange, touchesProvider = true) {
       return el("div", { class: "voice-option-row", children: [
         el("div", { class: "voice-option-copy", children: [
           el("span", { class: "voice-option-title", children: title }),
-          el("p", { class: "voice-option-description", children: description }),
+          description ? el("p", { class: "voice-option-description", children: description }) : null,
         ] }),
         el("div", { class: "voice-option-control", children: el(ctx.ui.Switch, {
-          label: title, hideLabel: true, get checked() { return checked(); }, onChange: value => { providerTouched = true; onChange(value); },
+          label: title, hideLabel: true, get checked() { return checked(); }, onChange: value => { if (touchesProvider) providerTouched = true; onChange(value); },
         }) }),
       ] });
     }
@@ -1957,14 +1976,14 @@ function setup(ctx) {
           children: [
             el("span", { role: "status",
               get class() { return `voice-status-pill ${currentIndicator().tone}`; },
-              get title() { return [accessDetails(), voiceMenuCheckLabel(currentCheck())].filter(Boolean).join(" · "); },
-              get children() { return currentService() ? currentIndicator().label : menuLoadError() || "Sprachdienst wählen"; },
+              get title() { return [accessDetails(), voiceMenuCheckLabel(currentCheck(), t)].filter(Boolean).join(" · "); },
+              get children() { return currentService() ? currentIndicator().label : menuLoadError() || t("Sprachdienst wählen"); },
             }),
             el("button", {
               type: "button",
-              children: "Verbindung testen",
+              children: t("Verbindung testen"),
               class: "voice-action-button",
-              title: "Prüft den API-Zugang ohne Audio.",
+              title: t("Prüft den API-Zugang ohne Audio."),
               get disabled() { return !currentService() || !selectedModel() || checkBusy() || isBusy(); },
               onClick: checkConnection,
             }),
@@ -1972,20 +1991,20 @@ function setup(ctx) {
         }),
 
         el("div", { class: "voice-service-column", children: [
-        el("section", { class: "voice-settings-section", "aria-label": "Sprachdienst", children: [
-        el("h3", { class: "voice-settings-heading", children: "Sprachdienst" }),
+        el("section", { class: "voice-settings-section", "aria-label": t("Sprachdienst"), children: [
+        el("h3", { class: "voice-settings-heading", children: t("Sprachdienst") }),
         // 1. Dienst-Auswahl (Klares Dropdown)
         el("div", {
           class: "voice-clean-row",
           children: [
-            el("label", { children: "Dienst wählen:" }),
+            el("label", { children: t("Dienst wählen:") }),
             el("select", {
               class: "voice-select-box",
               get disabled() { return isBusy(); },
               get value() { return selectedProvider(); },
               onChange: (e) => selectProvider(e.currentTarget.value),
               get children() {
-                return [el("option", { value: "", disabled: true, get selected() { return !selectedProvider(); }, children: "Dienst wählen" }), ...menuServices().map((s) =>
+                return [el("option", { value: "", disabled: true, get selected() { return !selectedProvider(); }, children: t("Dienst wählen") }), ...menuServices().map((s) =>
                   el("option", {
                     value: s.id,
                     get selected() { return selectedProvider() === s.id; },
@@ -2000,7 +2019,7 @@ function setup(ctx) {
         el("div", {
           class: "voice-clean-row",
           children: [
-            el("label", { children: "Sprachmodell:" }),
+            el("label", { children: t("Sprachmodell:") }),
             el("select", {
               class: "voice-select-box",
               get disabled() { return isBusy(); },
@@ -2026,13 +2045,13 @@ function setup(ctx) {
               el("div", {
                 class: "voice-clean-row",
                 children: [
-                  el("label", { children: "API-Schlüssel:" }),
+                  el("label", { children: t("API-Schlüssel:") }),
                   el("div", {
                     class: "voice-key-input-group",
                     children: [
                       el(ctx.ui.TextInput, {
                         type: "password",
-                        placeholder: s.keyStoredHere ? "Schlüssel gespeichert" : s.keyPresent ? "Schlüssel aus OpenCode oder Umgebung" : "API-Schlüssel einfügen",
+                        placeholder: s.keyStoredHere ? t("Schlüssel gespeichert") : s.keyPresent ? t("Schlüssel aus OpenCode oder Umgebung") : t("API-Schlüssel einfügen"),
                         get value() { return enteredKey(); },
                         onInput: value => { providerTouched = true; setEnteredKey(value); },
                         onSubmit: handleSaveKey,
@@ -2041,12 +2060,12 @@ function setup(ctx) {
                         ? el(ctx.ui.Button, {
                             children: "↗",
                             variant: "ghost",
-                            title: `Schlüssel bei ${s.name} erstellen (öffnet Anmeldeseite im Browser)`,
+                            title: t("Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)", s.name),
                             onClick: () => ctx.system.openExternal(s.setupURL),
                           })
                         : null,
                       el(ctx.ui.Button, {
-                        children: "Speichern",
+                        children: t("Speichern"),
                         variant: "neutral",
                         get disabled() { return !enteredKey().trim() || isBusy(); },
                         onClick: handleSaveKey,
@@ -2055,7 +2074,7 @@ function setup(ctx) {
                         ? el(ctx.ui.Button, {
                             children: "✕",
                             variant: "ghost",
-                            title: `Schlüssel für ${s.name} entfernen`,
+                            title: t("Schlüssel für %1 entfernen", s.name),
                             get disabled() { return isBusy(); },
                             onClick: handleDeleteKey,
                           })
@@ -2070,7 +2089,7 @@ function setup(ctx) {
 
 
         el("div", { class: "voice-hopping-settings", children: [
-            optionRow("Automatisch ausweichen", "Bei eindeutiger Ablehnung den nächsten bestätigten Gratis-Dienst verwenden.", hoppingEnabled, value => {
+            optionRow(t("Automatisch ausweichen"), t("Bei eindeutiger Ablehnung den nächsten bestätigten Gratis-Dienst verwenden."), hoppingEnabled, value => {
               routingTouched = true;
               setHoppingEnabled(value);
             }),
@@ -2087,11 +2106,16 @@ function setup(ctx) {
                     void confirmFreeAccount(service, checked);
                   },
                 }),
-                " Dieses Konto ist kostenlos und rechnet bei erreichtem Limit nicht automatisch ab.",
+                t(" Dieses Konto ist kostenlos und rechnet bei erreichtem Limit nicht automatisch ab."),
               ] });
             } }),
         ] }),
 
+        optionRow(t("Warnungs-Pop-ups"), "", warningPopups, value => {
+          try { globalThis.localStorage.setItem(VOICE_WARNING_POPUPS_KEY, value ? "on" : "off"); }
+          catch { setStatusMsg(t("Einstellung für Warnungs-Pop-ups konnte nicht gespeichert werden.")); return; }
+          setWarningPopups(value);
+        }, false),
         ] }),
         el("div", { class: "voice-settings-actions", children: [
         el("p", {
@@ -2105,7 +2129,7 @@ function setup(ctx) {
           children: [
             el("button", {
               type: "button",
-              children: "Einstellungen anwenden",
+              children: t("Einstellungen anwenden"),
               class: "voice-action-button",
               get disabled() { return isBusy(); },
               onClick: handleApplyAll,
@@ -2114,14 +2138,14 @@ function setup(ctx) {
         }),
         ] }),
         ] }),
-        el("section", { class: "voice-settings-section", "aria-label": "Tasten & Verhalten", children: [
-        el("h3", { class: "voice-settings-heading", children: "Tasten & Verhalten" }),
-        bindingRow("Diktat-Taste", "shortcut", shortcutInput),
-        bindingRow("Einrast-Taste", "lockKey", lockKeyInput),
-        bindingRow("Unterbrechen-Taste", "cancelKey", cancelKeyInput),
-        optionRow("Push-to-Talk", "Halten zum Sprechen.", pushToTalkEnabled, setPushToTalkEnabled),
+        el("section", { class: "voice-settings-section", "aria-label": t("Tasten & Verhalten"), children: [
+        el("h3", { class: "voice-settings-heading", children: t("Tasten & Verhalten") }),
+        bindingRow(t("Diktat-Taste"), "shortcut", shortcutInput),
+        bindingRow(t("Einrast-Taste"), "lockKey", lockKeyInput),
+        bindingRow(t("Unterbrechen-Taste"), "cancelKey", cancelKeyInput),
+        optionRow("Push-to-Talk", t("Halten zum Sprechen."), pushToTalkEnabled, setPushToTalkEnabled),
         el("div", { class: "voice-clean-row", children: [
-          el("label", { children: "Maximale Aufnahmedauer (Sekunden):" }),
+          el("label", { children: t("Maximale Aufnahmedauer (Sekunden):") }),
           el("input", {
             class: "voice-select-box",
             type: "number",
@@ -2129,13 +2153,13 @@ function setup(ctx) {
             max: "7200",
             step: "1",
             inputmode: "numeric",
-            "aria-label": "Maximale Aufnahmedauer in Sekunden, 0 ohne eigene Zeitgrenze",
+            "aria-label": t("Maximale Aufnahmedauer in Sekunden, 0 ohne eigene Zeitgrenze"),
             get disabled() { return isBusy(); },
             get value() { return recordingLimit(); },
             onInput: (e) => setRecordingLimit(e.currentTarget.value),
           }),
         ] }),
-        el("p", { class: "voice-binding-note", children: "0 = kein eigenes Zeitlimit." }),
+        el("p", { class: "voice-binding-note", children: t("0 = kein eigenes Zeitlimit.") }),
 
         ] }),
       ],
@@ -2149,7 +2173,7 @@ function setup(ctx) {
         activeDialog = null;
       });
       return el(ctx.ui.Dialog, {
-        title: "Spracheingabe / Diktat",
+        title: t("Spracheingabe / Diktat"),
         size: "x-large",
         children: el(SetupDialogContent, { onDone: () => dlg.close() }),
       });
@@ -2162,6 +2186,7 @@ function setup(ctx) {
   });
   // Create recorder instance
   const recorder = createRecorder({
+    t,
     retryState,
     persistRetry: persistVoiceRetry,
     documentId,
@@ -2224,7 +2249,7 @@ function setup(ctx) {
       }
       if (!attempt?.settings?.configured) {
         if (attempt?.ticket) await rpcCall("cancel", { ticket: attempt.ticket });
-        throw new Error("Voice-Startversion nicht vollständig aktiv. Bitte noch nicht diktieren.");
+        throw new Error(t("Voice-Startversion nicht vollständig aktiv. Bitte noch nicht diktieren."));
       }
       const snapshotAt = performance.now();
       try { setConfigSnapshot((previous) => ({ ...previous, ...attempt.settings })); }
@@ -2238,13 +2263,17 @@ function setup(ctx) {
     fromBase64: data => Uint8Array.from(atob(data), ch => ch.charCodeAt(0)),
     onRecoveryStart: () => { autoSendGate.suppress(); pendingQuestionTarget = null; },
     audioOutput: (operation, lease) => rpcCall("outputDucking", { operation, lease }),
-    onOutputWarning: () => ctx.toast.show({ variant: "error", title: "Systemton prüfen",
-      description: "Ausgabe wurde manuell geändert oder Wiederherstellung ist nicht bestätigt. Keine automatische Überschreibung." }),
+    onBackupWarning: () => showVoiceWarning(ctx, {
+      title: t("Lokale Sicherung nicht bestätigt"),
+      description: t("Das Speichern dieser Aufnahme wurde nicht bestätigt."),
+    }),
+    onOutputWarning: () => showVoiceWarning(ctx, { variant: "error", title: t("Systemton prüfen"),
+      description: t("Ausgabe wurde manuell geändert oder Wiederherstellung ist nicht bestätigt. Keine automatische Überschreibung.") }),
     transcribe: (input, signal) => rpcCall("transcribe", input, signal),
     toBase64: (blob) =>
       new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onerror = () => reject(new Error("Audio-Kodierung fehlgeschlagen."));
+        reader.onerror = () => reject(new Error(t("Audio-Kodierung fehlgeschlagen.")));
         reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
         reader.readAsDataURL(blob);
       }),
@@ -2268,15 +2297,15 @@ function setup(ctx) {
       }
       if (next.phase === "error") {
         if (voiceState().phase !== "error" || voiceState().message !== next.message) setNoticeDismissed(false);
-        retryState.lastError = String(next.message || "Unbekannter Aufnahmefehler").slice(0, 1200);
+        retryState.lastError = String(next.message || t("Unbekannter Aufnahmefehler")).slice(0, 1200);
         autoSendGate.cancel();
       }
       if (next.phase === "done" && !next.browser && !next.recovered && autoSendGate.isSuppressed()) {
-        reportVoiceState(ctx, setVoiceState, { ...next, message: "AutoSend für dieses Diktat aus · Text kann bearbeitet werden." });
+        reportVoiceState(ctx, setVoiceState, { ...next, message: t("AutoSend für dieses Diktat aus · Text kann bearbeitet werden.") });
         return;
       }
       if (next.phase === "done" && !next.browser && autoSendGate.isPending()) {
-        reportVoiceState(ctx, setVoiceState, { ...next, message: `${next.message} Wird gleich gesendet · ${cancelKeyHint("bricht Senden ab")}.` });
+        reportVoiceState(ctx, setVoiceState, { ...next, message: t("%1 Wird gleich gesendet · %2.", next.message, cancelKeyHint(t("bricht Senden ab"))) });
         return;
       }
       reportVoiceState(ctx, setVoiceState, next);
@@ -2413,7 +2442,7 @@ function setup(ctx) {
             }
           } finally {
             // Pending is now false; invalidate the old hourglass even in the same chat.
-            if (voiceState().phase === "done") setVoiceState({ phase: "done", message: "Diktat eingefügt." });
+            if (voiceState().phase === "done") setVoiceState({ phase: "done", message: t("Diktat eingefügt.") });
             syncDockUI();
           }
         }, AUTO_SEND_DELAY_MS);
@@ -2486,7 +2515,7 @@ function setup(ctx) {
       autoSendCancelKeyHeld = e.code || e.key;
       autoSendGate.suppress();
       pendingQuestionTarget = null;
-      setVoiceState({ ...currentVoice, message: "Diktat bleibt ungesendet · Text wird erhalten." });
+      setVoiceState({ ...currentVoice, message: t("Diktat bleibt ungesendet · Text wird erhalten.") });
       if (currentVoice.phase === "preparing") {
         finishWithoutSendingRequested = true;
       } else if (currentVoice.phase === "recording" && !e.repeat) {
@@ -2507,7 +2536,7 @@ function setup(ctx) {
         pttLocked = true;
         setVoiceState({
           phase: "recording",
-          message: "🔒 Dauerhaft (eingerastet) · Stopp mit Klick/Shortcut.",
+          message: t("🔒 Dauerhaft (eingerastet) · Stopp mit Klick/Shortcut."),
         });
         syncDockUI();
         return;
@@ -2586,14 +2615,14 @@ function setup(ctx) {
     if (!box || !text) return;
     const retry = recorder.getRetry();
     const lastError = retryState.lastError || retryState.storageWarning || (retry && retryState.current?.error);
-    let view = voiceDockNotice(current, lastError);
+    let view = voiceDockNotice(current, lastError, t);
     if (retry && retry.status !== "review") {
       const message = {
-        ready: retry.complete ? "Aufnahme lokal gesichert. Mit ↻ erneut erkennen." : "Teilaufnahme lokal gesichert. Mit ↻ erneut erkennen.",
-        pending: "Lokale Aufnahme wird geprüft …",
-        unavailable: "Keine wiederholbare Sicherung bestätigt.",
+        ready: retry.complete ? t("Aufnahme lokal gesichert. Mit ↻ erneut erkennen.") : t("Teilaufnahme lokal gesichert. Mit ↻ erneut erkennen."),
+        pending: t("Lokale Aufnahme wird geprüft …"),
+        unavailable: t("Keine wiederholbare Sicherung bestätigt."),
       }[retry.status];
-      view = { text: `${view?.text || "Diktat unterbrochen."} ${message}`, tone: view?.tone || "error" };
+      view = { text: `${view?.text || t("Diktat unterbrochen.")} ${message}`, tone: view?.tone || "error" };
     }
     const hidden = !view || noticeDismissed();
     if (box.hidden !== hidden) box.hidden = hidden;
@@ -2608,7 +2637,7 @@ function setup(ctx) {
 
   function cancelKeyHint(action) {
     const key = configSnapshot()?.cancelKey ?? "intlbackslash";
-    return key ? formatShortcutReadable(key) + " " + action : "Abbrechen-Taste nicht festgelegt";
+    return key ? formatShortcutReadable(key, t) + " " + action : t("Abbrechen-Taste nicht festgelegt");
   }
 
   function syncDockRetry(dock) {
@@ -2617,7 +2646,7 @@ function setup(ctx) {
     const retry = recorder.getRetry();
     button.hidden = retry?.status !== "ready";
     if (button.hidden) return;
-    button.title = retry.complete ? "Letzte Aufnahme erneut erkennen" : "Gespeicherten Teil erneut erkennen";
+    button.title = retry.complete ? t("Letzte Aufnahme erneut erkennen") : t("Gespeicherten Teil erneut erkennen");
     button.setAttribute("aria-label", button.title);
   }
 
@@ -2629,25 +2658,33 @@ function setup(ctx) {
     const micIcon = dock.querySelector(".voice-dock-mic-icon");
     const autoSendBtn = dock.querySelector(".voice-dock-autosend-btn");
     const cancelBtn = dock.querySelector(".voice-dock-cancel-btn");
+    dock.querySelector(".voice-dock-notice-close")?.setAttribute("aria-label", t("Meldung schließen"));
+    dock.querySelector(".voice-dock-notice-close")?.setAttribute("title", t("Meldung schließen"));
+    dock.querySelector(".voice-dock-mic-btn")?.setAttribute("aria-label", t("Diktat"));
+    dock.querySelector(".voice-dock-retry-btn")?.setAttribute("aria-label", t("Letzte Aufnahme erneut erkennen"));
+    dock.querySelector(".voice-dock-settings-btn")?.setAttribute("aria-label", t("Diktat-Einstellungen"));
+    dock.querySelector(".voice-dock-settings-btn")?.setAttribute("title", t("Diktat-Einstellungen"));
+    dock.querySelector(".voice-dock-autosend-btn")?.setAttribute("aria-label", t("Automatisches Senden"));
+    dock.querySelector(".voice-dock-cancel-btn")?.setAttribute("aria-label", t("Abbrechen"));
     if (!micBtn || !micIcon || !cancelBtn) return;
 
     if (autoSendBtn) {
       const on = !!configSnapshot()?.autoSend;
       autoSendBtn.classList.toggle("is-active", on);
       autoSendBtn.textContent = on ? "☑" : "☐";
-      autoSendBtn.title = `Automatisches Senden: ${on ? "an" : "aus"} · ${cancelKeyHint("= Aufnahme beenden, Text behalten")}`;
+      autoSendBtn.title = t("Automatisches Senden: %1 · %2", on ? t("an") : t("aus"), cancelKeyHint(t("= Aufnahme beenden, Text behalten")));
     }
 
     const current = voiceState();
-    cancelBtn.title = "Diktat abbrechen";
+    cancelBtn.title = t("Diktat abbrechen");
     syncVoiceNotice(dock, current);
     syncDockRetry(dock);
-    micBtn.setAttribute("aria-label", "Diktat");
+    micBtn.setAttribute("aria-label", t("Diktat"));
     micBtn.classList.toggle("is-preparing", current.phase === "preparing");
     micBtn.setAttribute("aria-busy", String(["preparing", "saving", "transcribing"].includes(current.phase)));
     if (current.phase === "preparing") {
       micBtn.classList.remove("is-recording", "is-transcribing");
-      micBtn.title = "Mikrofon startet … noch nicht aufnahmebereit · Loslassen bricht den Start ab";
+      micBtn.title = t("Mikrofon startet … noch nicht aufnahmebereit · Loslassen bricht den Start ab");
       micIcon.textContent = "◌";
       cancelBtn.removeAttribute("disabled");
       cancelBtn.classList.add("is-active");
@@ -2655,17 +2692,17 @@ function setup(ctx) {
       micBtn.classList.add("is-recording");
       micBtn.classList.remove("is-transcribing");
       if (pttLocked) {
-        micBtn.title = `🔒 Dauerhaftes Diktat · Klick/Hotkey zum Beenden · ${cancelKeyHint("= Stopp ohne Senden")}`;
+        micBtn.title = t("🔒 Dauerhaftes Diktat · Klick/Hotkey zum Beenden · %1", cancelKeyHint(t("= Stopp ohne Senden")));
         micIcon.textContent = "🔒";
       } else {
-        micBtn.title = `● Aufnahme läuft · Einrasten: ${formatShortcutReadable(configSnapshot()?.lockKey ?? "")} · Loslassen = Stopp · ${cancelKeyHint("= Stopp mit Text")}`;
+        micBtn.title = t("● Aufnahme läuft · Einrasten: %1 · Loslassen = Stopp · %2", formatShortcutReadable(configSnapshot()?.lockKey ?? "", t), cancelKeyHint(t("= Stopp mit Text")));
         micIcon.textContent = "●";
       }
       cancelBtn.removeAttribute("disabled");
       cancelBtn.classList.add("is-active");
     } else if (current.phase === "error" && !noticeDismissed()) {
       micBtn.classList.remove("is-recording", "is-transcribing");
-      micBtn.title = `Spracheingabe fehlgeschlagen: ${current.message}`;
+      micBtn.title = t("Spracheingabe fehlgeschlagen: %1", current.message);
       micIcon.textContent = "⚠";
       cancelBtn.setAttribute("disabled", "true");
       cancelBtn.classList.remove("is-active");
@@ -2673,20 +2710,20 @@ function setup(ctx) {
       micBtn.classList.remove("is-recording");
       micBtn.classList.add("is-transcribing");
       micBtn.title = current.phase === "saving"
-        ? `${current.message} · ${cancelKeyHint("= AutoSend für dieses Diktat aus")}`
-        : `Deutsch wird erkannt · ${cancelKeyHint("= AutoSend für dieses Diktat aus")}`;
+        ? `${current.message} · ${cancelKeyHint(t("= AutoSend für dieses Diktat aus"))}`
+        : t("Sprache wird erkannt · %1", cancelKeyHint(t("= AutoSend für dieses Diktat aus")));
       micIcon.textContent = "⏳";
       cancelBtn.removeAttribute("disabled");
       cancelBtn.classList.add("is-active");
     } else if (autoSendGate.isPending()) {
       micBtn.classList.remove("is-recording", "is-transcribing");
-      micBtn.title = `Wird gleich gesendet · ${cancelKeyHint("bricht Senden ab")}`;
+      micBtn.title = t("Wird gleich gesendet · %1", cancelKeyHint(t("bricht Senden ab")));
       micIcon.textContent = "⏳";
       cancelBtn.setAttribute("disabled", "true");
       cancelBtn.classList.remove("is-active");
     } else {
       micBtn.classList.remove("is-recording", "is-transcribing");
-      micBtn.title = `Diktat starten (${formatShortcutReadable(configSnapshot()?.shortcut || "ctrl+shift+d")})${lastHoppingProvider ? " · Letztes Diktat per Hopping: " + lastHoppingProvider : ""}`;
+      micBtn.title = t("Diktat starten (%1)%2", formatShortcutReadable(configSnapshot()?.shortcut || "ctrl+shift+d", t), lastHoppingProvider ? t(" · Letztes Diktat per Hopping: ") + lastHoppingProvider : "");
       micIcon.textContent = "🎙";
       cancelBtn.setAttribute("disabled", "true");
       cancelBtn.classList.remove("is-active");
@@ -2746,18 +2783,18 @@ function setup(ctx) {
     dock.innerHTML = `
       <div class="voice-dock-notice" hidden>
         <span class="voice-dock-notice-text" role="status" aria-live="polite" aria-atomic="true"></span>
-        <button type="button" class="voice-dock-notice-close" title="Meldung schließen" aria-label="Meldung schließen">✕</button>
+        <button type="button" class="voice-dock-notice-close">✕</button>
       </div>
-      <button type="button" class="voice-dock-mic-btn" title="Diktat starten (Klick oder Shortcut)" aria-label="Diktat">
+      <button type="button" class="voice-dock-mic-btn">
         <span class="voice-dock-mic-icon">🎙</span>
       </button>
       <div class="voice-dock-sub-col">
-        <button type="button" class="voice-dock-btn voice-dock-retry-btn" aria-label="Letzte Aufnahme erneut erkennen" hidden>↻</button>
-        <button type="button" class="voice-dock-btn voice-dock-settings-btn" title="Diktat-Einstellungen" aria-label="Diktat-Einstellungen">
+        <button type="button" class="voice-dock-btn voice-dock-retry-btn" hidden>↻</button>
+        <button type="button" class="voice-dock-btn voice-dock-settings-btn">
           ⚙
         </button>
-        <button type="button" class="voice-dock-btn voice-dock-autosend-btn" title="Automatisches Senden" aria-label="Automatisches Senden">☐</button>
-        <button type="button" class="voice-dock-btn voice-dock-cancel-btn" title="Diktat abbrechen" aria-label="Abbrechen" disabled>
+        <button type="button" class="voice-dock-btn voice-dock-autosend-btn">☐</button>
+        <button type="button" class="voice-dock-btn voice-dock-cancel-btn" disabled>
           ✕
         </button>
       </div>
@@ -2814,10 +2851,10 @@ function setup(ctx) {
           await rpcCall("configure", { autoSend: next });
           await fetchStatus();
           const phase = voiceState().phase === "error" ? "idle" : voiceState().phase;
-          setVoiceState({ phase, message: next ? "Automatisches Senden: an." : "Automatisches Senden: aus." });
+          setVoiceState({ phase, message: next ? t("Automatisches Senden: an.") : t("Automatisches Senden: aus.") });
           syncDockUI();
         } catch (err) {
-          setVoiceState({ phase: "error", message: `Automatisches Senden konnte nicht geändert werden: ${err.message}` });
+          setVoiceState({ phase: "error", message: t("Automatisches Senden konnte nicht geändert werden: %1", err.message) });
           syncDockUI();
         }
       });
@@ -2901,18 +2938,18 @@ function setup(ctx) {
   }
 
   // Keep fallback command
-  ctx.add(Command, {
+  ctx.add(Command, () => ({
     id: "toggle-dictation",
-    title: "Diktat: Aufnahme starten / beenden",
-    description: "Deutsch sprechen und direkt an Cursor-Position einfügen",
+    title: t("Diktat: Aufnahme starten / beenden"),
+    description: t("Sprechen und direkt an der Cursorposition einfügen"),
     section: "prompt",
     bind: "mod+shift+d",
     run: () => void toggleDictation(),
-  });
+  }));
   ctx.add(Command, () => browserPort() ? {
     id: "toggle-browser-dictation",
-    title: "Diktat ins Browserfeld: starten / beenden",
-    description: "In das gebundene Browserfeld diktieren, ohne den Text abzusenden",
+    title: t("Diktat ins Browserfeld: starten / beenden"),
+    description: t("In das gebundene Browserfeld diktieren, ohne den Text abzusenden"),
     section: "prompt",
     run: () => { if (!activeDialog) void recorder.toggleBrowser(); },
   } : undefined);
@@ -2920,7 +2957,7 @@ function setup(ctx) {
   // Settings Page under OpenCode Settings
   ctx.add(SettingsPage, {
     id: "opencode-voice-settings",
-    title: "Spracheingabe",
+    get title() { return t("Spracheingabe"); },
     icon: "waveform",
     render: () => el(SetupDialogContent),
   });
@@ -4226,4 +4263,578 @@ function voiceNativeMain(ctx) {
   return () => { stop(); provider.dispose(); };
 }
 
-module.exports.default = Plugin.define({ os: ["windows"], setup, main: voiceNativeMain });
+const VOICE_I18N = {
+  "en": {
+    "Wiederherstellung beendet.": "Recovery finished.",
+    "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.": "System audio protection is expiring. Transcribing the existing recording.",
+    "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.": "System audio protection was lost. Transcribing the existing recording.",
+    "Diktat abgebrochen.": "Dictation cancelled.",
+    "Aufnahme wird abgeschlossen …": "Finalizing recording …",
+    "Keine vollständige Aufnahme bestätigt.": "No complete recording was confirmed.",
+    "Keine Aufnahme erfasst.": "No audio was recorded.",
+    "Aufnahme unterbrochen.": "Recording interrupted.",
+    "Sprache wird erkannt …": "Transcribing …",
+    "Lokale Aufnahme konnte nicht zur Erkennung freigegeben werden.": "The local recording could not be opened for transcription.",
+    "Ursprüngliches Diktatziel nicht mehr aktiv. Kein Serverversand.": "The original dictation target is no longer active. No audio was sent.",
+    "Spracherkennung hat nach 60 Sekunden nicht geantwortet.": "The speech service did not respond within 60 seconds.",
+    "Ursprüngliches Diktatziel geändert. Text nicht eingefügt.": "The original dictation target changed. Text was not inserted.",
+    "Kein verständlicher Text erkannt.": "No intelligible speech was recognized.",
+    "Einfügung nach Abbruch nicht eindeutig bestätigt. Aufnahme bleibt erhalten; vor Wiederverarbeitung Text prüfen.": "Insertion was not confirmed after cancellation. The recording is kept. Check the text before retrying.",
+    "Diktatziel nicht mehr eindeutig. Vorhandenen Text prüfen.": "The dictation target is no longer certain. Check the existing text.",
+    "Einfügen im ursprünglichen Browserfeld nicht bestätigt.": "Insertion in the original browser field was not confirmed.",
+    "Texteinfügung nicht bestätigt.": "Text insertion was not confirmed.",
+    "Text eingefügt; Serverquittung offen. Kein erneutes Einfügen oder Senden.": "Text was inserted; server confirmation is pending. No second insertion or send.",
+    "Text eingefügt; Pufferbereinigung nicht bestätigt. Vor erneutem Verarbeiten Text prüfen.": "Text was inserted; buffer cleanup was not confirmed. Check the text before retrying.",
+    "Diktat im Browserfeld eingefügt.": "Dictation inserted in the browser field.",
+    "%1 Text eingefügt.": "%1 Text inserted.",
+    "Gesicherte Aufnahme eingefügt · AutoSend bleibt aus.": "Saved recording inserted · Auto-send stays off.",
+    "Diktat eingefügt (%1).": "Dictation inserted (%1).",
+    "Verarbeitung fehlgeschlagen.": "Processing failed.",
+    "OpenCode-Eingabefeld nicht erreichbar: %1": "OpenCode input is unavailable: %1",
+    "Unbekannter Fehler": "Unknown error",
+    "Bitte zuerst einen Chat mit Texteingabefeld öffnen.": "Open a chat with a text box first.",
+    "Mikrofon startet …": "Starting microphone …",
+    "Mikrofonstart abgebrochen: %1 antwortet nicht rechtzeitig. Keine Aufnahme gesendet.": "Microphone start cancelled: %1 did not respond in time. No audio was sent.",
+    "Browser-Diktat ist hier nicht verfügbar.": "Browser dictation is unavailable here.",
+    "Kein beschreibbares Browserfeld für dieses Diktat gebunden.": "No editable browser field was linked to this dictation.",
+    "Browserfeld vor Aufnahmestart gewechselt.": "The browser field changed before recording started.",
+    "Diktatziel während Start geändert. Kein Mikrofonstart.": "The dictation target changed during startup. The microphone was not opened.",
+    "Mikrofonaufnahme wird von dieser Umgebung nicht unterstützt.": "This environment does not support microphone recording.",
+    "Aufnahmesicherung fehlt; Aufnahme nicht gestartet.": "Recording backup was unavailable; recording did not start.",
+    "Aufnahmesicherung nicht bestätigt.": "Recording backup was not confirmed.",
+    "Aufnahmeformat geändert.": "The recording format changed.",
+    "Aufnahmegrenze erreicht. Vorhandene Aufnahme wird erkannt.": "Recording limit reached. Transcribing the existing recording.",
+    "Speicherfehler. Vorhandene Aufnahme wird erkannt.": "Storage error. Transcribing the existing recording.",
+    "Mikrofonaufnahme fehlgeschlagen. Vorhandene Aufnahme wird erkannt.": "Microphone recording failed. Transcribing the existing recording.",
+    "Mikrofon getrennt. Vorhandene Aufnahme wird erkannt.": "Microphone disconnected. Transcribing the existing recording.",
+    "Mikrofon nimmt auf · erneut drücken zum Beenden.": "Recording · press again to stop.",
+    "Eingestellte Aufnahmezeit erreicht. Vorhandene Aufnahme wird erkannt.": "Time limit reached. Transcribing the existing recording.",
+    "Mikrofonzugriff wurde vom System/Browser verweigert.": "The system or browser denied microphone access.",
+    "Mikrofon konnte nicht geöffnet werden.": "Could not open the microphone.",
+    "Aufnahme unerwartet beendet. Vorhandener Ton wird erkannt.": "Recording ended unexpectedly. Transcribing the existing audio.",
+    "Aufnahme wird beendet …": "Stopping recording …",
+    "Gesicherte Aufnahme wird lokal geprüft …": "Checking the saved recording locally …",
+    "Wiederverarbeitung nicht bestätigt. Gesicherte Aufnahme bleibt erhalten.": "Retry was not confirmed. The saved recording is kept.",
+    "Ursprüngliches Browserfeld nicht mehr verfügbar.": "The original browser field is no longer available.",
+    "Diktatziel geändert. Serverauftrag abgebrochen.": "The dictation target changed. The server request was cancelled.",
+    "Nicht festgelegt": "Not set",
+    "Strg": "Ctrl",
+    "Umschalt": "Shift",
+    "Pfeiltaste Oben": "Up arrow",
+    "Pfeiltaste Unten": "Down arrow",
+    "Pfeiltaste Links": "Left arrow",
+    "Pfeiltaste Rechts": "Right arrow",
+    "Beliebige Pfeiltaste": "Any arrow key",
+    "< > (neben Umschalt)": "< > (next to Shift)",
+    "Leertaste": "Space",
+    "Eingabe (Enter)": "Enter",
+    "Rücktaste": "Backspace",
+    "Feststelltaste": "Caps Lock",
+    "Einfg": "Insert",
+    "Entf": "Delete",
+    "Pos 1": "Home",
+    "Ende": "End",
+    "Bild Auf": "Page Up",
+    "Bild Ab": "Page Down",
+    "Diktat-Taste": "Dictation key",
+    "Einrast-Taste": "Lock key",
+    "Abbrechen-Taste": "Cancel key",
+    "Unterbrechen-Taste": "Interrupt key",
+    "%1: ungültige Tastenbelegung.": "%1: invalid shortcut.",
+    "%1: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "%1: choose one key, with modifiers if needed.",
+    "Einrast- und Abbrechen-Taste müssen verschieden sein.": "The lock and cancel keys must be different.",
+    "Diktat-Taste und Aktionstasten müssen verschieden sein.": "The dictation key must differ from the action keys.",
+    "Letzte Prüfung ist nicht mehr aktuell.": "The last check is out of date.",
+    "Letzte Prüfung: ": "Last checked: ",
+    "Kein Dienst gewählt": "No service selected",
+    "Verbindung wird getestet …": "Testing connection …",
+    "Prüfung veraltet": "Check out of date",
+    "Kein API-Schlüssel": "No API key",
+    "API erreichbar · Modell fehlt": "API reachable · model unavailable",
+    "Fehler (HTTP %1)": "Error (HTTP %1)",
+    "Fehler": "Error",
+    "API-Zugang geprüft ✓": "API access verified ✓",
+    "Schlüsselstatus unbekannt": "Key status unknown",
+    "Ungeprüft": "Unchecked",
+    "Kein gültiger Diktierdienst ausgewählt.": "No valid speech service selected.",
+    "Anbieterwechsel wurde nicht bestätigt. Bitte nicht diktieren, bevor Anbieter und Modell übereinstimmen.": "The service change was not confirmed. Check the service and model before dictating.",
+    "Spracheingabe: ": "Dictation: ",
+    "Spracheingabe fehlgeschlagen": "Dictation failed",
+    "Status nach fünf Sekunden nicht verfügbar. Menü bleibt bedienbar; keine Aussage über Aufnahme oder Guthaben.": "Status did not load within five seconds. The menu remains usable; transcription and balance are unverified.",
+    "Lokale Diktatsicherung antwortet nicht.": "The local dictation backup is not responding.",
+    "Mikrofon bereit.": "Microphone ready.",
+    "Sprachdienst-Fehler bei %1: %2": "Speech service error in %1: %2",
+    "Aufruf von %1 fehlgeschlagen.": "%1 request failed.",
+    "OpenCode-Sprachstatus nicht erreichbar.": "OpenCode dictation status is unavailable.",
+    "Bitte die Frage aufklappen und „Eigene Antwort“ öffnen.": "Expand the question and open the custom answer field.",
+    "Diktat erhalten": "Dictation kept",
+    "Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten.": "The answer dialog changed. Your text is kept here for copying.",
+    "Erhaltenes Diktat": "Saved dictation text",
+    "Diktat eingefügt.": "Dictation inserted.",
+    "Vorherige Änderung noch unbestätigt. Kein erneutes Speichern gestartet; bitte auf Rückgabe warten.": "The previous change is still pending. No second save was started.",
+    "Änderung nach fünf Sekunden noch nicht bestätigt. Sie kann bereits gespeichert sein; kein automatischer Neuversuch.": "The change was not confirmed within five seconds. It may already be saved; no automatic retry.",
+    "Anzeige oder Zugangstest nach fünf Sekunden ohne Antwort beendet. Menü bleibt bedienbar.": "The status or access check timed out after five seconds. The menu remains usable.",
+    "✓ Taste gespeichert: ": "✓ Key saved: ",
+    "Tastenaufnahme abgebrochen.": "Key capture cancelled.",
+    "Auswahl noch nicht aktiv. Schlüssel eintragen und speichern, um diesen Anbieter zu verwenden.": "Selection not active yet. Enter and save a key to use this service.",
+    "%1 · %2: Auswahl gespeichert.": "%1 · %2: selection saved.",
+    "Anbieterwechsel fehlgeschlagen: %1": "Could not change speech service: %1",
+    "Einstellungen werden im Hintergrund geladen …": "Loading settings in the background …",
+    "Der bisherige Dienst steht nicht mehr zur Auswahl. Deine gespeicherte Auswahl bleibt erhalten, bis du aktiv wechselst.": "The previous service is no longer available. Your saved selection is kept until you choose another.",
+    "Status nicht verfügbar. Bitte später erneut öffnen.": "Status unavailable. Reopen the settings later.",
+    "Schlüssel gespeichert · %1.": "Key saved · %1.",
+    "Einstellungen übernommen. Automatisches Ausweichen ist an.": "Settings applied. Automatic fallback is on.",
+    "Einstellungen übernommen.": "Settings applied.",
+    "Gratis-Konto für diesen Schlüssel bestätigt.": "Free account confirmed for this key.",
+    "Gratis-Bestätigung entfernt.": "Free account confirmation removed.",
+    " ändern": ": change",
+    " entfernen": ": remove",
+    " + Taste drücken …": " + press a key …",
+    "Taste drücken … (Esc = Abbrechen)": "Press a key … (Esc to cancel)",
+    "Tastenauswahl aktiv": "Key capture active",
+    "Sprachdienst wählen": "Select a speech service",
+    "Verbindung testen": "Test connection",
+    "Prüft den API-Zugang ohne Audio.": "Checks API access without sending audio.",
+    "Sprachdienst": "Speech service",
+    "Dienst wählen:": "Service:",
+    "Dienst wählen": "Select a service",
+    "Sprachmodell:": "Speech model:",
+    "API-Schlüssel:": "API key:",
+    "Schlüssel gespeichert": "Key saved",
+    "Schlüssel aus OpenCode oder Umgebung": "Key from OpenCode or environment",
+    "API-Schlüssel einfügen": "Enter API key",
+    "Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)": "Create a key at %1 (opens sign-up in the browser)",
+    "Speichern": "Save",
+    "Schlüssel für %1 entfernen": "Remove key for %1",
+    "Automatisch ausweichen": "Automatic fallback",
+    "Bei eindeutiger Ablehnung den nächsten bestätigten Gratis-Dienst verwenden.": "If a request is explicitly rejected, use the next confirmed free service.",
+    " Dieses Konto ist kostenlos und rechnet bei erreichtem Limit nicht automatisch ab.": " This account is free and does not bill automatically when the limit is reached.",
+    "Warnungs-Pop-ups": "Warning pop-ups",
+    "Einstellung für Warnungs-Pop-ups konnte nicht gespeichert werden.": "Could not save the warning pop-up setting.",
+    "Einstellungen anwenden": "Apply settings",
+    "Tasten & Verhalten": "Keys & behavior",
+    "Halten zum Sprechen.": "Hold to speak.",
+    "Maximale Aufnahmedauer (Sekunden):": "Maximum recording time (seconds):",
+    "Maximale Aufnahmedauer in Sekunden, 0 ohne eigene Zeitgrenze": "Maximum recording time in seconds, 0 for no custom limit",
+    "0 = kein eigenes Zeitlimit.": "0 = no custom time limit.",
+    "Spracheingabe / Diktat": "Voice input / Dictation",
+    "Voice-Startversion nicht vollständig aktiv. Bitte noch nicht diktieren.": "Dictation startup is not complete. Try again shortly.",
+    "Lokale Sicherung nicht bestätigt": "Local backup not confirmed",
+    "Das Speichern dieser Aufnahme wurde nicht bestätigt.": "Saving this recording was not confirmed.",
+    "Systemton prüfen": "Check system audio",
+    "Ausgabe wurde manuell geändert oder Wiederherstellung ist nicht bestätigt. Keine automatische Überschreibung.": "System audio was changed manually or restoration was not confirmed. No automatic override.",
+    "Audio-Kodierung fehlgeschlagen.": "Audio encoding failed.",
+    "Unbekannter Aufnahmefehler": "Unknown recording error",
+    "AutoSend für dieses Diktat aus · Text kann bearbeitet werden.": "Auto-send is off for this dictation · you can edit the text.",
+    "%1 Wird gleich gesendet · %2.": "%1 Sending shortly · %2.",
+    "bricht Senden ab": "cancels sending",
+    "Diktat bleibt ungesendet · Text wird erhalten.": "Dictation will stay unsent · text is kept.",
+    "🔒 Dauerhaft (eingerastet) · Stopp mit Klick/Shortcut.": "🔒 Recording locked · click or use the shortcut to stop.",
+    "Aufnahme lokal gesichert. Mit ↻ erneut erkennen.": "Recording saved locally. Use ↻ to transcribe again.",
+    "Teilaufnahme lokal gesichert. Mit ↻ erneut erkennen.": "Partial recording saved locally. Use ↻ to transcribe again.",
+    "Lokale Aufnahme wird geprüft …": "Checking the local recording …",
+    "Keine wiederholbare Sicherung bestätigt.": "No saved recording is confirmed for retry.",
+    "Diktat unterbrochen.": "Dictation interrupted.",
+    "Abbrechen-Taste nicht festgelegt": "Cancel key not set",
+    "Letzte Aufnahme erneut erkennen": "Transcribe the last recording again",
+    "Gespeicherten Teil erneut erkennen": "Transcribe the saved portion again",
+    "Automatisches Senden: %1 · %2": "Auto-send: %1 · %2",
+    "= Aufnahme beenden, Text behalten": "= stop recording, keep text",
+    "Diktat abbrechen": "Cancel dictation",
+    "Diktat": "Dictation",
+    "Mikrofon startet … noch nicht aufnahmebereit · Loslassen bricht den Start ab": "Starting microphone … not ready yet · release to cancel",
+    "🔒 Dauerhaftes Diktat · Klick/Hotkey zum Beenden · %1": "🔒 Recording locked · click or use the shortcut to stop · %1",
+    "= Stopp ohne Senden": "= stop without sending",
+    "● Aufnahme läuft · Einrasten: %1 · Loslassen = Stopp · %2": "● Recording · lock: %1 · release to stop · %2",
+    "= Stopp mit Text": "= stop and keep text",
+    "Spracheingabe fehlgeschlagen: %1": "Dictation failed: %1",
+    "= AutoSend für dieses Diktat aus": "= turn off auto-send for this dictation",
+    "Sprache wird erkannt · %1": "Transcribing · %1",
+    "Wird gleich gesendet · %1": "Sending shortly · %1",
+    "Diktat starten (%1)%2": "Start dictation (%1)%2",
+    " · Letztes Diktat per Hopping: ": " · Last dictation used fallback: ",
+    "Meldung schließen": "Dismiss message",
+    "Diktat starten (Klick oder Shortcut)": "Start dictation (click or shortcut)",
+    "Diktat-Einstellungen": "Dictation settings",
+    "Automatisches Senden": "Auto-send",
+    "Abbrechen": "Cancel",
+    "Automatisches Senden: an.": "Auto-send: on.",
+    "Automatisches Senden: aus.": "Auto-send: off.",
+    "Automatisches Senden konnte nicht geändert werden: %1": "Could not change auto-send: %1",
+    "Diktat: Aufnahme starten / beenden": "Dictation: start / stop recording",
+    "Sprechen und direkt an der Cursorposition einfügen": "Dictate directly at the cursor",
+    "Diktat ins Browserfeld: starten / beenden": "Browser dictation: start / stop",
+    "In das gebundene Browserfeld diktieren, ohne den Text abzusenden": "Dictate into the linked browser field without submitting",
+    "Spracheingabe": "Voice input",
+    "an": "on",
+    "aus": "off",
+    "Fehler: ": "Error: ",
+    "Fehler: %1": "Error: %1",
+    "Klick = Ändern": "Click to change",
+    "Browserfeld": "Browser field",
+    "Systemton": "System audio",
+    "Mikrofonzugriff": "Microphone access",
+    "Aufnahmestart": "Recording start",
+    "Kurzpuffer": "Short-term backup",
+    "locale": "en",
+    "Gratis-Kontenbestätigung benötigt die neue ausdrückliche Freigabe.": "Confirm the free account explicitly.",
+    "Nur ausdrücklich bestätigte Gratis-Konten können in die Ersatzliste aufgenommen werden. OpenAI ist ausgeschlossen.": "Only explicitly confirmed free accounts can be used for fallback. OpenAI is excluded.",
+    "Hopping bitte mit der neuen Gratis-Kontenliste ausdrücklich einrichten; alte Schalter werden nicht automatisch übernommen.": "Set up fallback with the free accounts you confirm. Old settings are not carried over automatically.",
+    "Nur der angegebene Gratis-Dienst kann bestätigt werden.": "Only the specified free service can be confirmed.",
+    "Bitte in den Diktat-Einstellungen bewusst einen verfügbaren Sprachdienst wählen. Es wurde kein Ersatzdienst ausgewählt.": "Choose an available speech service in dictation settings. No fallback service was selected.",
+    "Hopping ist noch nicht kostenfrei eingerichtet. Bitte Gratis-Konten ausdrücklich bestätigen oder Hopping ausschalten.": "Free fallback is not configured. Confirm free accounts or turn fallback off.",
+    "Kontingent erschöpft (HTTP %1).": "Quota exhausted (HTTP %1).",
+    "Tageskontingent für Audio erreicht (HTTP 429).": "Daily audio quota reached (HTTP 429).",
+    "Schlüssel ungültig oder abgelaufen (HTTP 401).": "Invalid or expired key (HTTP 401).",
+    "Zugriff verweigert (HTTP 403). Die genaue Ursache ist nicht bestätigt; möglich sind Zugriffsrechte oder eine Netzwerk-/VPN-IP-Sperre.": "Access denied (HTTP 403). This may be a permissions issue or a network/VPN IP block.",
+    "Guthaben erforderlich (HTTP 402).": "Credit required (HTTP 402).",
+    "Limit erreicht (HTTP 429).": "Rate limit reached (HTTP 429).",
+    "Limit erreicht (HTTP 429) · erneut in %1 s.": "Rate limit reached (HTTP 429) · retry in %1 s.",
+    "Serverfehler beim Anbieter (HTTP %1).": "Speech service server error (HTTP %1).",
+    "Anfrage abgelehnt (HTTP %1).": "Request rejected (HTTP %1).",
+    "Kein API-Schlüssel für diesen Dienst gefunden.": "No API key found for this service.",
+    "Für diesen Anbieter ist noch keine Prüfung verfügbar.": "No access check is available for this service.",
+    "Sprachmodell %1 für diesen Schlüssel nicht verfügbar.": "Speech model %1 is unavailable for this key.",
+    "Der Zugangstest sendet kein Audio.": "The access check sends no audio.",
+    "Anbieter antwortet nicht rechtzeitig.": "The speech service timed out.",
+    "Netzwerk-, DNS- oder TLS-Verbindung zur Anbieter-API fehlgeschlagen.": "Could not reach the service API due to a network, DNS or TLS error.",
+    "Dieser Gratis-Dienst hat keinen bestätigten API-Schlüssel.": "This free service has no confirmed API key.",
+    "Sicherungspuffer voll oder vollständig reserviert. Vorhandene Aufnahmen bleiben erhalten; Anbieterwechsel schafft keinen Speicherplatz.": "The backup buffer is full or reserved. Existing recordings are kept; switching services does not free storage.",
+    "Zu wenig freier Speicher für eine sicher gespeicherte Aufnahme. Vorhandene Aufnahmen bleiben erhalten.": "Not enough free space to save a recording safely. Existing recordings are kept.",
+    "Belegung des Sicherungspuffers nicht sicher bestimmbar. Vorhandene Aufnahmen bleiben erhalten; keine neue Aufnahme gestartet.": "Could not confirm available backup space. Existing recordings are kept; no new recording started.",
+    "Diese Sicherung gehört noch zu einem aktiven oder nicht sicher bestimmbaren Aufnahmeprozess. Vorhandene Daten bleiben erhalten.": "This backup still belongs to an active or unverified recording process. Existing data is kept.",
+    "Der Sicherungspuffer antwortet nicht rechtzeitig. Keine neue Aufnahme gestartet; vorhandene Daten bleiben erhalten.": "The backup buffer timed out. No new recording started; existing data is kept.",
+    "Die exklusive Sicherungsverbindung wurde verloren. Vorhandene Daten bleiben erhalten.": "The exclusive backup connection was lost. Existing data is kept.",
+    "Aufnahmesicherung nicht bestätigt. Vorhandene Daten bleiben erhalten; Speicher, Format, Zugriff oder aktive Aufnahme prüfen.": "Recording backup was not confirmed. Existing data is kept; check storage, format, access or an active recording.",
+    "Systemton-Steuerung nicht bestätigt. Aufnahme gestoppt; Wiederherstellung ggf. am Ausgabegerät prüfen.": "System audio control was not confirmed. Recording stopped; check the output device if needed.",
+    "Unbekannter Diktierdienst.": "Unknown speech service.",
+    "Dieses Sprachmodell ist nicht mehr verfügbar.": "This speech model is no longer available.",
+    "Schlüsselabfrage antwortet nicht rechtzeitig.": "The key lookup timed out.",
+    "Verbindungsprüfung abgebrochen.": "Connection check cancelled.",
+    "Bitte einen verfügbaren Sprachdienst mit gültigem Modell wählen.": "Choose an available speech service and a valid model.",
+    "Anbieter und Schlüssel erforderlich.": "A speech service and key are required.",
+    "Anbieter erforderlich.": "A speech service is required.",
+    "Dieser Sprachdienst ist nicht verfügbar.": "This speech service is unavailable.",
+    "Bitte in den Diktat-Einstellungen einen passenden Anbieter mit Sprachmodell auswählen.": "Choose a speech service and model in dictation settings.",
+    "Schlüsselabfrage antwortet nicht rechtzeitig. Keine Aufnahme gestartet; vorhandene Schlüssel nicht als fehlend bewertet.": "The key lookup timed out. No recording started; existing key status remains unknown.",
+    "Kein passender Schlüssel für einen zugelassenen Sprachdienst bestätigt. Hauptdienst oder bestätigten Ersatz in den Einstellungen prüfen.": "No suitable key was confirmed for an allowed speech service. Check the primary service or confirmed fallback in settings.",
+    "Diese Erkennung ist nicht mehr offen. Gesicherte Aufnahme bei Bedarf mit ↻ erneut erkennen.": "This transcription is no longer pending. Use ↻ to retry a saved recording.",
+    "Spracherkennung abgebrochen. Kein weiterer Dienst wird versucht.": "Transcription cancelled. No other service will be tried.",
+    "Keine Audiodaten übertragen.": "No audio was sent.",
+    "Sprachdienst oder Modell wurde während der Aufnahme geändert. Audio wurde nicht gesendet.": "The speech service or model changed during recording. No audio was sent.",
+    "Aufnahme ist leer oder für den Sprachdienst zu groß.": "The recording is empty or too large for the speech service.",
+    "Schlüsselabfrage nicht rechtzeitig bestätigt; kein Upload an diesen Dienst.": "The key lookup was not confirmed in time. No audio was sent to this service.",
+    "Gratis-Kontobestätigung passt nicht zum aktuellen Schlüssel. Konto erneut prüfen und ausdrücklich bestätigen.": "Free account confirmation does not match the current key. Check and confirm the account again.",
+    "Aufnahme verarbeitet, aber %1 hat keinen Text erkannt.": "Recording processed, but %1 did not recognize any text.",
+    "%1: Verbindung zum Dienst nicht herstellbar.": "%1: could not connect to the service.",
+    "Übertragung an %1 nicht bestätigt. Kein automatischer Neuversand, um doppelte Verarbeitung zu vermeiden. Vorhandene Sicherungen bleiben erhalten.": "Upload to %1 was not confirmed. No automatic resend to avoid duplicate processing. Existing backups are kept.",
+    "Kein konfigurierter Sprachdienst verfügbar.": "No configured speech service is available.",
+    "Diktat-Taste: ungültige Tastenbelegung.": "Dictation key: invalid shortcut.",
+    "Diktat-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Dictation key: choose one key, with modifiers if needed.",
+    "Einrast-Taste: ungültige Tastenbelegung.": "Lock key: invalid shortcut.",
+    "Einrast-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Lock key: choose one key, with modifiers if needed.",
+    "Abbrechen-Taste: ungültige Tastenbelegung.": "Cancel key: invalid shortcut.",
+    "Abbrechen-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Cancel key: choose one key, with modifiers if needed."
+  },
+  "de": {
+    "Wiederherstellung beendet.": "Wiederherstellung beendet.",
+    "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.": "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.",
+    "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.": "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.",
+    "Diktat abgebrochen.": "Diktat abgebrochen.",
+    "Aufnahme wird abgeschlossen …": "Aufnahme wird abgeschlossen …",
+    "Keine vollständige Aufnahme bestätigt.": "Keine vollständige Aufnahme bestätigt.",
+    "Keine Aufnahme erfasst.": "Keine Aufnahme erfasst.",
+    "Aufnahme unterbrochen.": "Aufnahme unterbrochen.",
+    "Sprache wird erkannt …": "Sprache wird erkannt …",
+    "Lokale Aufnahme konnte nicht zur Erkennung freigegeben werden.": "Lokale Aufnahme konnte nicht zur Erkennung freigegeben werden.",
+    "Ursprüngliches Diktatziel nicht mehr aktiv. Kein Serverversand.": "Ursprüngliches Diktatziel nicht mehr aktiv. Kein Serverversand.",
+    "Spracherkennung hat nach 60 Sekunden nicht geantwortet.": "Spracherkennung hat nach 60 Sekunden nicht geantwortet.",
+    "Ursprüngliches Diktatziel geändert. Text nicht eingefügt.": "Ursprüngliches Diktatziel geändert. Text nicht eingefügt.",
+    "Kein verständlicher Text erkannt.": "Kein verständlicher Text erkannt.",
+    "Einfügung nach Abbruch nicht eindeutig bestätigt. Aufnahme bleibt erhalten; vor Wiederverarbeitung Text prüfen.": "Einfügung nach Abbruch nicht eindeutig bestätigt. Aufnahme bleibt erhalten; vor Wiederverarbeitung Text prüfen.",
+    "Diktatziel nicht mehr eindeutig. Vorhandenen Text prüfen.": "Diktatziel nicht mehr eindeutig. Vorhandenen Text prüfen.",
+    "Einfügen im ursprünglichen Browserfeld nicht bestätigt.": "Einfügen im ursprünglichen Browserfeld nicht bestätigt.",
+    "Texteinfügung nicht bestätigt.": "Texteinfügung nicht bestätigt.",
+    "Text eingefügt; Serverquittung offen. Kein erneutes Einfügen oder Senden.": "Text eingefügt; Serverquittung offen. Kein erneutes Einfügen oder Senden.",
+    "Text eingefügt; Pufferbereinigung nicht bestätigt. Vor erneutem Verarbeiten Text prüfen.": "Text eingefügt; Pufferbereinigung nicht bestätigt. Vor erneutem Verarbeiten Text prüfen.",
+    "Diktat im Browserfeld eingefügt.": "Diktat im Browserfeld eingefügt.",
+    "%1 Text eingefügt.": "%1 Text eingefügt.",
+    "Gesicherte Aufnahme eingefügt · AutoSend bleibt aus.": "Gesicherte Aufnahme eingefügt · AutoSend bleibt aus.",
+    "Diktat eingefügt (%1).": "Diktat eingefügt (%1).",
+    "Verarbeitung fehlgeschlagen.": "Verarbeitung fehlgeschlagen.",
+    "OpenCode-Eingabefeld nicht erreichbar: %1": "OpenCode-Eingabefeld nicht erreichbar: %1",
+    "Unbekannter Fehler": "Unbekannter Fehler",
+    "Bitte zuerst einen Chat mit Texteingabefeld öffnen.": "Bitte zuerst einen Chat mit Texteingabefeld öffnen.",
+    "Mikrofon startet …": "Mikrofon startet …",
+    "Mikrofonstart abgebrochen: %1 antwortet nicht rechtzeitig. Keine Aufnahme gesendet.": "Mikrofonstart abgebrochen: %1 antwortet nicht rechtzeitig. Keine Aufnahme gesendet.",
+    "Browser-Diktat ist hier nicht verfügbar.": "Browser-Diktat ist hier nicht verfügbar.",
+    "Kein beschreibbares Browserfeld für dieses Diktat gebunden.": "Kein beschreibbares Browserfeld für dieses Diktat gebunden.",
+    "Browserfeld vor Aufnahmestart gewechselt.": "Browserfeld vor Aufnahmestart gewechselt.",
+    "Diktatziel während Start geändert. Kein Mikrofonstart.": "Diktatziel während Start geändert. Kein Mikrofonstart.",
+    "Mikrofonaufnahme wird von dieser Umgebung nicht unterstützt.": "Mikrofonaufnahme wird von dieser Umgebung nicht unterstützt.",
+    "Aufnahmesicherung fehlt; Aufnahme nicht gestartet.": "Aufnahmesicherung fehlt; Aufnahme nicht gestartet.",
+    "Aufnahmesicherung nicht bestätigt.": "Aufnahmesicherung nicht bestätigt.",
+    "Aufnahmeformat geändert.": "Aufnahmeformat geändert.",
+    "Aufnahmegrenze erreicht. Vorhandene Aufnahme wird erkannt.": "Aufnahmegrenze erreicht. Vorhandene Aufnahme wird erkannt.",
+    "Speicherfehler. Vorhandene Aufnahme wird erkannt.": "Speicherfehler. Vorhandene Aufnahme wird erkannt.",
+    "Mikrofonaufnahme fehlgeschlagen. Vorhandene Aufnahme wird erkannt.": "Mikrofonaufnahme fehlgeschlagen. Vorhandene Aufnahme wird erkannt.",
+    "Mikrofon getrennt. Vorhandene Aufnahme wird erkannt.": "Mikrofon getrennt. Vorhandene Aufnahme wird erkannt.",
+    "Mikrofon nimmt auf · erneut drücken zum Beenden.": "Mikrofon nimmt auf · erneut drücken zum Beenden.",
+    "Eingestellte Aufnahmezeit erreicht. Vorhandene Aufnahme wird erkannt.": "Eingestellte Aufnahmezeit erreicht. Vorhandene Aufnahme wird erkannt.",
+    "Mikrofonzugriff wurde vom System/Browser verweigert.": "Mikrofonzugriff wurde vom System/Browser verweigert.",
+    "Mikrofon konnte nicht geöffnet werden.": "Mikrofon konnte nicht geöffnet werden.",
+    "Aufnahme unerwartet beendet. Vorhandener Ton wird erkannt.": "Aufnahme unerwartet beendet. Vorhandener Ton wird erkannt.",
+    "Aufnahme wird beendet …": "Aufnahme wird beendet …",
+    "Gesicherte Aufnahme wird lokal geprüft …": "Gesicherte Aufnahme wird lokal geprüft …",
+    "Wiederverarbeitung nicht bestätigt. Gesicherte Aufnahme bleibt erhalten.": "Wiederverarbeitung nicht bestätigt. Gesicherte Aufnahme bleibt erhalten.",
+    "Ursprüngliches Browserfeld nicht mehr verfügbar.": "Ursprüngliches Browserfeld nicht mehr verfügbar.",
+    "Diktatziel geändert. Serverauftrag abgebrochen.": "Diktatziel geändert. Serverauftrag abgebrochen.",
+    "Nicht festgelegt": "Nicht festgelegt",
+    "Strg": "Strg",
+    "Umschalt": "Umschalt",
+    "Pfeiltaste Oben": "Pfeiltaste Oben",
+    "Pfeiltaste Unten": "Pfeiltaste Unten",
+    "Pfeiltaste Links": "Pfeiltaste Links",
+    "Pfeiltaste Rechts": "Pfeiltaste Rechts",
+    "Beliebige Pfeiltaste": "Beliebige Pfeiltaste",
+    "< > (neben Umschalt)": "< > (neben Umschalt)",
+    "Leertaste": "Leertaste",
+    "Eingabe (Enter)": "Eingabe (Enter)",
+    "Rücktaste": "Rücktaste",
+    "Feststelltaste": "Feststelltaste",
+    "Einfg": "Einfg",
+    "Entf": "Entf",
+    "Pos 1": "Pos 1",
+    "Ende": "Ende",
+    "Bild Auf": "Bild Auf",
+    "Bild Ab": "Bild Ab",
+    "Diktat-Taste": "Diktat-Taste",
+    "Einrast-Taste": "Einrast-Taste",
+    "Abbrechen-Taste": "Abbrechen-Taste",
+    "Unterbrechen-Taste": "Unterbrechen-Taste",
+    "%1: ungültige Tastenbelegung.": "%1: ungültige Tastenbelegung.",
+    "%1: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "%1: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.",
+    "Einrast- und Abbrechen-Taste müssen verschieden sein.": "Einrast- und Abbrechen-Taste müssen verschieden sein.",
+    "Diktat-Taste und Aktionstasten müssen verschieden sein.": "Diktat-Taste und Aktionstasten müssen verschieden sein.",
+    "Letzte Prüfung ist nicht mehr aktuell.": "Letzte Prüfung ist nicht mehr aktuell.",
+    "Letzte Prüfung: ": "Letzte Prüfung: ",
+    "Kein Dienst gewählt": "Kein Dienst gewählt",
+    "Verbindung wird getestet …": "Verbindung wird getestet …",
+    "Prüfung veraltet": "Prüfung veraltet",
+    "Kein API-Schlüssel": "Kein API-Schlüssel",
+    "API erreichbar · Modell fehlt": "API erreichbar · Modell fehlt",
+    "Fehler (HTTP %1)": "Fehler (HTTP %1)",
+    "Fehler": "Fehler",
+    "API-Zugang geprüft ✓": "API-Zugang geprüft ✓",
+    "Schlüsselstatus unbekannt": "Schlüsselstatus unbekannt",
+    "Ungeprüft": "Ungeprüft",
+    "Kein gültiger Diktierdienst ausgewählt.": "Kein gültiger Diktierdienst ausgewählt.",
+    "Anbieterwechsel wurde nicht bestätigt. Bitte nicht diktieren, bevor Anbieter und Modell übereinstimmen.": "Anbieterwechsel wurde nicht bestätigt. Bitte nicht diktieren, bevor Anbieter und Modell übereinstimmen.",
+    "Spracheingabe: ": "Spracheingabe: ",
+    "Spracheingabe fehlgeschlagen": "Spracheingabe fehlgeschlagen",
+    "Status nach fünf Sekunden nicht verfügbar. Menü bleibt bedienbar; keine Aussage über Aufnahme oder Guthaben.": "Status nach fünf Sekunden nicht verfügbar. Menü bleibt bedienbar; keine Aussage über Aufnahme oder Guthaben.",
+    "Lokale Diktatsicherung antwortet nicht.": "Lokale Diktatsicherung antwortet nicht.",
+    "Mikrofon bereit.": "Mikrofon bereit.",
+    "Sprachdienst-Fehler bei %1: %2": "Sprachdienst-Fehler bei %1: %2",
+    "Aufruf von %1 fehlgeschlagen.": "Aufruf von %1 fehlgeschlagen.",
+    "OpenCode-Sprachstatus nicht erreichbar.": "OpenCode-Sprachstatus nicht erreichbar.",
+    "Bitte die Frage aufklappen und „Eigene Antwort“ öffnen.": "Bitte die Frage aufklappen und „Eigene Antwort“ öffnen.",
+    "Diktat erhalten": "Diktat erhalten",
+    "Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten.": "Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten.",
+    "Erhaltenes Diktat": "Erhaltenes Diktat",
+    "Diktat eingefügt.": "Diktat eingefügt.",
+    "Vorherige Änderung noch unbestätigt. Kein erneutes Speichern gestartet; bitte auf Rückgabe warten.": "Vorherige Änderung noch unbestätigt. Kein erneutes Speichern gestartet; bitte auf Rückgabe warten.",
+    "Änderung nach fünf Sekunden noch nicht bestätigt. Sie kann bereits gespeichert sein; kein automatischer Neuversuch.": "Änderung nach fünf Sekunden noch nicht bestätigt. Sie kann bereits gespeichert sein; kein automatischer Neuversuch.",
+    "Anzeige oder Zugangstest nach fünf Sekunden ohne Antwort beendet. Menü bleibt bedienbar.": "Anzeige oder Zugangstest nach fünf Sekunden ohne Antwort beendet. Menü bleibt bedienbar.",
+    "✓ Taste gespeichert: ": "✓ Taste gespeichert: ",
+    "Tastenaufnahme abgebrochen.": "Tastenaufnahme abgebrochen.",
+    "Auswahl noch nicht aktiv. Schlüssel eintragen und speichern, um diesen Anbieter zu verwenden.": "Auswahl noch nicht aktiv. Schlüssel eintragen und speichern, um diesen Anbieter zu verwenden.",
+    "%1 · %2: Auswahl gespeichert.": "%1 · %2: Auswahl gespeichert.",
+    "Anbieterwechsel fehlgeschlagen: %1": "Anbieterwechsel fehlgeschlagen: %1",
+    "Einstellungen werden im Hintergrund geladen …": "Einstellungen werden im Hintergrund geladen …",
+    "Der bisherige Dienst steht nicht mehr zur Auswahl. Deine gespeicherte Auswahl bleibt erhalten, bis du aktiv wechselst.": "Der bisherige Dienst steht nicht mehr zur Auswahl. Deine gespeicherte Auswahl bleibt erhalten, bis du aktiv wechselst.",
+    "Status nicht verfügbar. Bitte später erneut öffnen.": "Status nicht verfügbar. Bitte später erneut öffnen.",
+    "Schlüssel gespeichert · %1.": "Schlüssel gespeichert · %1.",
+    "Einstellungen übernommen. Automatisches Ausweichen ist an.": "Einstellungen übernommen. Automatisches Ausweichen ist an.",
+    "Einstellungen übernommen.": "Einstellungen übernommen.",
+    "Gratis-Konto für diesen Schlüssel bestätigt.": "Gratis-Konto für diesen Schlüssel bestätigt.",
+    "Gratis-Bestätigung entfernt.": "Gratis-Bestätigung entfernt.",
+    " ändern": " ändern",
+    " entfernen": " entfernen",
+    " + Taste drücken …": " + Taste drücken …",
+    "Taste drücken … (Esc = Abbrechen)": "Taste drücken … (Esc = Abbrechen)",
+    "Tastenauswahl aktiv": "Tastenauswahl aktiv",
+    "Sprachdienst wählen": "Sprachdienst wählen",
+    "Verbindung testen": "Verbindung testen",
+    "Prüft den API-Zugang ohne Audio.": "Prüft den API-Zugang ohne Audio.",
+    "Sprachdienst": "Sprachdienst",
+    "Dienst wählen:": "Dienst wählen:",
+    "Dienst wählen": "Dienst wählen",
+    "Sprachmodell:": "Sprachmodell:",
+    "API-Schlüssel:": "API-Schlüssel:",
+    "Schlüssel gespeichert": "Schlüssel gespeichert",
+    "Schlüssel aus OpenCode oder Umgebung": "Schlüssel aus OpenCode oder Umgebung",
+    "API-Schlüssel einfügen": "API-Schlüssel einfügen",
+    "Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)": "Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)",
+    "Speichern": "Speichern",
+    "Schlüssel für %1 entfernen": "Schlüssel für %1 entfernen",
+    "Automatisch ausweichen": "Automatisch ausweichen",
+    "Bei eindeutiger Ablehnung den nächsten bestätigten Gratis-Dienst verwenden.": "Bei eindeutiger Ablehnung den nächsten bestätigten Gratis-Dienst verwenden.",
+    " Dieses Konto ist kostenlos und rechnet bei erreichtem Limit nicht automatisch ab.": " Dieses Konto ist kostenlos und rechnet bei erreichtem Limit nicht automatisch ab.",
+    "Warnungs-Pop-ups": "Warnungs-Pop-ups",
+    "Einstellung für Warnungs-Pop-ups konnte nicht gespeichert werden.": "Einstellung für Warnungs-Pop-ups konnte nicht gespeichert werden.",
+    "Einstellungen anwenden": "Einstellungen anwenden",
+    "Tasten & Verhalten": "Tasten & Verhalten",
+    "Halten zum Sprechen.": "Halten zum Sprechen.",
+    "Maximale Aufnahmedauer (Sekunden):": "Maximale Aufnahmedauer (Sekunden):",
+    "Maximale Aufnahmedauer in Sekunden, 0 ohne eigene Zeitgrenze": "Maximale Aufnahmedauer in Sekunden, 0 ohne eigene Zeitgrenze",
+    "0 = kein eigenes Zeitlimit.": "0 = kein eigenes Zeitlimit.",
+    "Spracheingabe / Diktat": "Spracheingabe / Diktat",
+    "Voice-Startversion nicht vollständig aktiv. Bitte noch nicht diktieren.": "Voice-Startversion nicht vollständig aktiv. Bitte noch nicht diktieren.",
+    "Lokale Sicherung nicht bestätigt": "Lokale Sicherung nicht bestätigt",
+    "Das Speichern dieser Aufnahme wurde nicht bestätigt.": "Das Speichern dieser Aufnahme wurde nicht bestätigt.",
+    "Systemton prüfen": "Systemton prüfen",
+    "Ausgabe wurde manuell geändert oder Wiederherstellung ist nicht bestätigt. Keine automatische Überschreibung.": "Ausgabe wurde manuell geändert oder Wiederherstellung ist nicht bestätigt. Keine automatische Überschreibung.",
+    "Audio-Kodierung fehlgeschlagen.": "Audio-Kodierung fehlgeschlagen.",
+    "Unbekannter Aufnahmefehler": "Unbekannter Aufnahmefehler",
+    "AutoSend für dieses Diktat aus · Text kann bearbeitet werden.": "AutoSend für dieses Diktat aus · Text kann bearbeitet werden.",
+    "%1 Wird gleich gesendet · %2.": "%1 Wird gleich gesendet · %2.",
+    "bricht Senden ab": "bricht Senden ab",
+    "Diktat bleibt ungesendet · Text wird erhalten.": "Diktat bleibt ungesendet · Text wird erhalten.",
+    "🔒 Dauerhaft (eingerastet) · Stopp mit Klick/Shortcut.": "🔒 Dauerhaft (eingerastet) · Stopp mit Klick/Shortcut.",
+    "Aufnahme lokal gesichert. Mit ↻ erneut erkennen.": "Aufnahme lokal gesichert. Mit ↻ erneut erkennen.",
+    "Teilaufnahme lokal gesichert. Mit ↻ erneut erkennen.": "Teilaufnahme lokal gesichert. Mit ↻ erneut erkennen.",
+    "Lokale Aufnahme wird geprüft …": "Lokale Aufnahme wird geprüft …",
+    "Keine wiederholbare Sicherung bestätigt.": "Keine wiederholbare Sicherung bestätigt.",
+    "Diktat unterbrochen.": "Diktat unterbrochen.",
+    "Abbrechen-Taste nicht festgelegt": "Abbrechen-Taste nicht festgelegt",
+    "Letzte Aufnahme erneut erkennen": "Letzte Aufnahme erneut erkennen",
+    "Gespeicherten Teil erneut erkennen": "Gespeicherten Teil erneut erkennen",
+    "Automatisches Senden: %1 · %2": "Automatisches Senden: %1 · %2",
+    "= Aufnahme beenden, Text behalten": "= Aufnahme beenden, Text behalten",
+    "Diktat abbrechen": "Diktat abbrechen",
+    "Diktat": "Diktat",
+    "Mikrofon startet … noch nicht aufnahmebereit · Loslassen bricht den Start ab": "Mikrofon startet … noch nicht aufnahmebereit · Loslassen bricht den Start ab",
+    "🔒 Dauerhaftes Diktat · Klick/Hotkey zum Beenden · %1": "🔒 Dauerhaftes Diktat · Klick/Hotkey zum Beenden · %1",
+    "= Stopp ohne Senden": "= Stopp ohne Senden",
+    "● Aufnahme läuft · Einrasten: %1 · Loslassen = Stopp · %2": "● Aufnahme läuft · Einrasten: %1 · Loslassen = Stopp · %2",
+    "= Stopp mit Text": "= Stopp mit Text",
+    "Spracheingabe fehlgeschlagen: %1": "Spracheingabe fehlgeschlagen: %1",
+    "= AutoSend für dieses Diktat aus": "= AutoSend für dieses Diktat aus",
+    "Sprache wird erkannt · %1": "Sprache wird erkannt · %1",
+    "Wird gleich gesendet · %1": "Wird gleich gesendet · %1",
+    "Diktat starten (%1)%2": "Diktat starten (%1)%2",
+    " · Letztes Diktat per Hopping: ": " · Letztes Diktat per Hopping: ",
+    "Meldung schließen": "Meldung schließen",
+    "Diktat starten (Klick oder Shortcut)": "Diktat starten (Klick oder Shortcut)",
+    "Diktat-Einstellungen": "Diktat-Einstellungen",
+    "Automatisches Senden": "Automatisches Senden",
+    "Abbrechen": "Abbrechen",
+    "Automatisches Senden: an.": "Automatisches Senden: an.",
+    "Automatisches Senden: aus.": "Automatisches Senden: aus.",
+    "Automatisches Senden konnte nicht geändert werden: %1": "Automatisches Senden konnte nicht geändert werden: %1",
+    "Diktat: Aufnahme starten / beenden": "Diktat: Aufnahme starten / beenden",
+    "Sprechen und direkt an der Cursorposition einfügen": "Sprechen und direkt an der Cursorposition einfügen",
+    "Diktat ins Browserfeld: starten / beenden": "Diktat ins Browserfeld: starten / beenden",
+    "In das gebundene Browserfeld diktieren, ohne den Text abzusenden": "In das gebundene Browserfeld diktieren, ohne den Text abzusenden",
+    "Spracheingabe": "Spracheingabe",
+    "an": "an",
+    "aus": "aus",
+    "Fehler: ": "Fehler: ",
+    "Fehler: %1": "Fehler: %1",
+    "Klick = Ändern": "Klick = Ändern",
+    "Browserfeld": "Browserfeld",
+    "Systemton": "Systemton",
+    "Mikrofonzugriff": "Mikrofonzugriff",
+    "Aufnahmestart": "Aufnahmestart",
+    "Kurzpuffer": "Kurzpuffer",
+    "locale": "de",
+    "Gratis-Kontenbestätigung benötigt die neue ausdrückliche Freigabe.": "Gratis-Kontenbestätigung benötigt die neue ausdrückliche Freigabe.",
+    "Nur ausdrücklich bestätigte Gratis-Konten können in die Ersatzliste aufgenommen werden. OpenAI ist ausgeschlossen.": "Nur ausdrücklich bestätigte Gratis-Konten können in die Ersatzliste aufgenommen werden. OpenAI ist ausgeschlossen.",
+    "Hopping bitte mit der neuen Gratis-Kontenliste ausdrücklich einrichten; alte Schalter werden nicht automatisch übernommen.": "Hopping bitte mit der neuen Gratis-Kontenliste ausdrücklich einrichten; alte Schalter werden nicht automatisch übernommen.",
+    "Nur der angegebene Gratis-Dienst kann bestätigt werden.": "Nur der angegebene Gratis-Dienst kann bestätigt werden.",
+    "Bitte in den Diktat-Einstellungen bewusst einen verfügbaren Sprachdienst wählen. Es wurde kein Ersatzdienst ausgewählt.": "Bitte in den Diktat-Einstellungen bewusst einen verfügbaren Sprachdienst wählen. Es wurde kein Ersatzdienst ausgewählt.",
+    "Hopping ist noch nicht kostenfrei eingerichtet. Bitte Gratis-Konten ausdrücklich bestätigen oder Hopping ausschalten.": "Hopping ist noch nicht kostenfrei eingerichtet. Bitte Gratis-Konten ausdrücklich bestätigen oder Hopping ausschalten.",
+    "Kontingent erschöpft (HTTP %1).": "Kontingent erschöpft (HTTP %1).",
+    "Tageskontingent für Audio erreicht (HTTP 429).": "Tageskontingent für Audio erreicht (HTTP 429).",
+    "Schlüssel ungültig oder abgelaufen (HTTP 401).": "Schlüssel ungültig oder abgelaufen (HTTP 401).",
+    "Zugriff verweigert (HTTP 403). Die genaue Ursache ist nicht bestätigt; möglich sind Zugriffsrechte oder eine Netzwerk-/VPN-IP-Sperre.": "Zugriff verweigert (HTTP 403). Die genaue Ursache ist nicht bestätigt; möglich sind Zugriffsrechte oder eine Netzwerk-/VPN-IP-Sperre.",
+    "Guthaben erforderlich (HTTP 402).": "Guthaben erforderlich (HTTP 402).",
+    "Limit erreicht (HTTP 429).": "Limit erreicht (HTTP 429).",
+    "Limit erreicht (HTTP 429) · erneut in %1 s.": "Limit erreicht (HTTP 429) · erneut in %1 s.",
+    "Serverfehler beim Anbieter (HTTP %1).": "Serverfehler beim Anbieter (HTTP %1).",
+    "Anfrage abgelehnt (HTTP %1).": "Anfrage abgelehnt (HTTP %1).",
+    "Kein API-Schlüssel für diesen Dienst gefunden.": "Kein API-Schlüssel für diesen Dienst gefunden.",
+    "Für diesen Anbieter ist noch keine Prüfung verfügbar.": "Für diesen Anbieter ist noch keine Prüfung verfügbar.",
+    "Sprachmodell %1 für diesen Schlüssel nicht verfügbar.": "Sprachmodell %1 für diesen Schlüssel nicht verfügbar.",
+    "Der Zugangstest sendet kein Audio.": "Der Zugangstest sendet kein Audio.",
+    "Anbieter antwortet nicht rechtzeitig.": "Anbieter antwortet nicht rechtzeitig.",
+    "Netzwerk-, DNS- oder TLS-Verbindung zur Anbieter-API fehlgeschlagen.": "Netzwerk-, DNS- oder TLS-Verbindung zur Anbieter-API fehlgeschlagen.",
+    "Dieser Gratis-Dienst hat keinen bestätigten API-Schlüssel.": "Dieser Gratis-Dienst hat keinen bestätigten API-Schlüssel.",
+    "Sicherungspuffer voll oder vollständig reserviert. Vorhandene Aufnahmen bleiben erhalten; Anbieterwechsel schafft keinen Speicherplatz.": "Sicherungspuffer voll oder vollständig reserviert. Vorhandene Aufnahmen bleiben erhalten; Anbieterwechsel schafft keinen Speicherplatz.",
+    "Zu wenig freier Speicher für eine sicher gespeicherte Aufnahme. Vorhandene Aufnahmen bleiben erhalten.": "Zu wenig freier Speicher für eine sicher gespeicherte Aufnahme. Vorhandene Aufnahmen bleiben erhalten.",
+    "Belegung des Sicherungspuffers nicht sicher bestimmbar. Vorhandene Aufnahmen bleiben erhalten; keine neue Aufnahme gestartet.": "Belegung des Sicherungspuffers nicht sicher bestimmbar. Vorhandene Aufnahmen bleiben erhalten; keine neue Aufnahme gestartet.",
+    "Diese Sicherung gehört noch zu einem aktiven oder nicht sicher bestimmbaren Aufnahmeprozess. Vorhandene Daten bleiben erhalten.": "Diese Sicherung gehört noch zu einem aktiven oder nicht sicher bestimmbaren Aufnahmeprozess. Vorhandene Daten bleiben erhalten.",
+    "Der Sicherungspuffer antwortet nicht rechtzeitig. Keine neue Aufnahme gestartet; vorhandene Daten bleiben erhalten.": "Der Sicherungspuffer antwortet nicht rechtzeitig. Keine neue Aufnahme gestartet; vorhandene Daten bleiben erhalten.",
+    "Die exklusive Sicherungsverbindung wurde verloren. Vorhandene Daten bleiben erhalten.": "Die exklusive Sicherungsverbindung wurde verloren. Vorhandene Daten bleiben erhalten.",
+    "Aufnahmesicherung nicht bestätigt. Vorhandene Daten bleiben erhalten; Speicher, Format, Zugriff oder aktive Aufnahme prüfen.": "Aufnahmesicherung nicht bestätigt. Vorhandene Daten bleiben erhalten; Speicher, Format, Zugriff oder aktive Aufnahme prüfen.",
+    "Systemton-Steuerung nicht bestätigt. Aufnahme gestoppt; Wiederherstellung ggf. am Ausgabegerät prüfen.": "Systemton-Steuerung nicht bestätigt. Aufnahme gestoppt; Wiederherstellung ggf. am Ausgabegerät prüfen.",
+    "Unbekannter Diktierdienst.": "Unbekannter Diktierdienst.",
+    "Dieses Sprachmodell ist nicht mehr verfügbar.": "Dieses Sprachmodell ist nicht mehr verfügbar.",
+    "Schlüsselabfrage antwortet nicht rechtzeitig.": "Schlüsselabfrage antwortet nicht rechtzeitig.",
+    "Verbindungsprüfung abgebrochen.": "Verbindungsprüfung abgebrochen.",
+    "Bitte einen verfügbaren Sprachdienst mit gültigem Modell wählen.": "Bitte einen verfügbaren Sprachdienst mit gültigem Modell wählen.",
+    "Anbieter und Schlüssel erforderlich.": "Anbieter und Schlüssel erforderlich.",
+    "Anbieter erforderlich.": "Anbieter erforderlich.",
+    "Dieser Sprachdienst ist nicht verfügbar.": "Dieser Sprachdienst ist nicht verfügbar.",
+    "Bitte in den Diktat-Einstellungen einen passenden Anbieter mit Sprachmodell auswählen.": "Bitte in den Diktat-Einstellungen einen passenden Anbieter mit Sprachmodell auswählen.",
+    "Schlüsselabfrage antwortet nicht rechtzeitig. Keine Aufnahme gestartet; vorhandene Schlüssel nicht als fehlend bewertet.": "Schlüsselabfrage antwortet nicht rechtzeitig. Keine Aufnahme gestartet; vorhandene Schlüssel nicht als fehlend bewertet.",
+    "Kein passender Schlüssel für einen zugelassenen Sprachdienst bestätigt. Hauptdienst oder bestätigten Ersatz in den Einstellungen prüfen.": "Kein passender Schlüssel für einen zugelassenen Sprachdienst bestätigt. Hauptdienst oder bestätigten Ersatz in den Einstellungen prüfen.",
+    "Diese Erkennung ist nicht mehr offen. Gesicherte Aufnahme bei Bedarf mit ↻ erneut erkennen.": "Diese Erkennung ist nicht mehr offen. Gesicherte Aufnahme bei Bedarf mit ↻ erneut erkennen.",
+    "Spracherkennung abgebrochen. Kein weiterer Dienst wird versucht.": "Spracherkennung abgebrochen. Kein weiterer Dienst wird versucht.",
+    "Keine Audiodaten übertragen.": "Keine Audiodaten übertragen.",
+    "Sprachdienst oder Modell wurde während der Aufnahme geändert. Audio wurde nicht gesendet.": "Sprachdienst oder Modell wurde während der Aufnahme geändert. Audio wurde nicht gesendet.",
+    "Aufnahme ist leer oder für den Sprachdienst zu groß.": "Aufnahme ist leer oder für den Sprachdienst zu groß.",
+    "Schlüsselabfrage nicht rechtzeitig bestätigt; kein Upload an diesen Dienst.": "Schlüsselabfrage nicht rechtzeitig bestätigt; kein Upload an diesen Dienst.",
+    "Gratis-Kontobestätigung passt nicht zum aktuellen Schlüssel. Konto erneut prüfen und ausdrücklich bestätigen.": "Gratis-Kontobestätigung passt nicht zum aktuellen Schlüssel. Konto erneut prüfen und ausdrücklich bestätigen.",
+    "Aufnahme verarbeitet, aber %1 hat keinen Text erkannt.": "Aufnahme verarbeitet, aber %1 hat keinen Text erkannt.",
+    "%1: Verbindung zum Dienst nicht herstellbar.": "%1: Verbindung zum Dienst nicht herstellbar.",
+    "Übertragung an %1 nicht bestätigt. Kein automatischer Neuversand, um doppelte Verarbeitung zu vermeiden. Vorhandene Sicherungen bleiben erhalten.": "Übertragung an %1 nicht bestätigt. Kein automatischer Neuversand, um doppelte Verarbeitung zu vermeiden. Vorhandene Sicherungen bleiben erhalten.",
+    "Kein konfigurierter Sprachdienst verfügbar.": "Kein konfigurierter Sprachdienst verfügbar.",
+    "Diktat-Taste: ungültige Tastenbelegung.": "Diktat-Taste: ungültige Tastenbelegung.",
+    "Diktat-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Diktat-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.",
+    "Einrast-Taste: ungültige Tastenbelegung.": "Einrast-Taste: ungültige Tastenbelegung.",
+    "Einrast-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Einrast-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.",
+    "Abbrechen-Taste: ungültige Tastenbelegung.": "Abbrechen-Taste: ungültige Tastenbelegung.",
+    "Abbrechen-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Abbrechen-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen."
+  }
+};
+const VOICE_RPC_KEYS = ["Gratis-Kontenbestätigung benötigt die neue ausdrückliche Freigabe.","Nur ausdrücklich bestätigte Gratis-Konten können in die Ersatzliste aufgenommen werden. OpenAI ist ausgeschlossen.","Hopping bitte mit der neuen Gratis-Kontenliste ausdrücklich einrichten; alte Schalter werden nicht automatisch übernommen.","Nur der angegebene Gratis-Dienst kann bestätigt werden.","Bitte in den Diktat-Einstellungen bewusst einen verfügbaren Sprachdienst wählen. Es wurde kein Ersatzdienst ausgewählt.","Hopping ist noch nicht kostenfrei eingerichtet. Bitte Gratis-Konten ausdrücklich bestätigen oder Hopping ausschalten.","Kontingent erschöpft (HTTP %1).","Tageskontingent für Audio erreicht (HTTP 429).","Schlüssel ungültig oder abgelaufen (HTTP 401).","Zugriff verweigert (HTTP 403). Die genaue Ursache ist nicht bestätigt; möglich sind Zugriffsrechte oder eine Netzwerk-/VPN-IP-Sperre.","Guthaben erforderlich (HTTP 402).","Limit erreicht (HTTP 429).","Limit erreicht (HTTP 429) · erneut in %1 s.","Serverfehler beim Anbieter (HTTP %1).","Anfrage abgelehnt (HTTP %1).","Kein API-Schlüssel für diesen Dienst gefunden.","Für diesen Anbieter ist noch keine Prüfung verfügbar.","Sprachmodell %1 für diesen Schlüssel nicht verfügbar.","Der Zugangstest sendet kein Audio.","Anbieter antwortet nicht rechtzeitig.","Netzwerk-, DNS- oder TLS-Verbindung zur Anbieter-API fehlgeschlagen.","Dieser Gratis-Dienst hat keinen bestätigten API-Schlüssel.","Sicherungspuffer voll oder vollständig reserviert. Vorhandene Aufnahmen bleiben erhalten; Anbieterwechsel schafft keinen Speicherplatz.","Zu wenig freier Speicher für eine sicher gespeicherte Aufnahme. Vorhandene Aufnahmen bleiben erhalten.","Belegung des Sicherungspuffers nicht sicher bestimmbar. Vorhandene Aufnahmen bleiben erhalten; keine neue Aufnahme gestartet.","Diese Sicherung gehört noch zu einem aktiven oder nicht sicher bestimmbaren Aufnahmeprozess. Vorhandene Daten bleiben erhalten.","Der Sicherungspuffer antwortet nicht rechtzeitig. Keine neue Aufnahme gestartet; vorhandene Daten bleiben erhalten.","Die exklusive Sicherungsverbindung wurde verloren. Vorhandene Daten bleiben erhalten.","Aufnahmesicherung nicht bestätigt. Vorhandene Daten bleiben erhalten; Speicher, Format, Zugriff oder aktive Aufnahme prüfen.","Systemton-Steuerung nicht bestätigt. Aufnahme gestoppt; Wiederherstellung ggf. am Ausgabegerät prüfen.","Unbekannter Diktierdienst.","Dieses Sprachmodell ist nicht mehr verfügbar.","Schlüsselabfrage antwortet nicht rechtzeitig.","Verbindungsprüfung abgebrochen.","Bitte einen verfügbaren Sprachdienst mit gültigem Modell wählen.","Anbieter und Schlüssel erforderlich.","Anbieter erforderlich.","Dieser Sprachdienst ist nicht verfügbar.","Bitte in den Diktat-Einstellungen einen passenden Anbieter mit Sprachmodell auswählen.","Schlüsselabfrage antwortet nicht rechtzeitig. Keine Aufnahme gestartet; vorhandene Schlüssel nicht als fehlend bewertet.","Kein passender Schlüssel für einen zugelassenen Sprachdienst bestätigt. Hauptdienst oder bestätigten Ersatz in den Einstellungen prüfen.","Diese Erkennung ist nicht mehr offen. Gesicherte Aufnahme bei Bedarf mit ↻ erneut erkennen.","Spracherkennung abgebrochen. Kein weiterer Dienst wird versucht.","Keine Audiodaten übertragen.","Sprachdienst oder Modell wurde während der Aufnahme geändert. Audio wurde nicht gesendet.","Aufnahme ist leer oder für den Sprachdienst zu groß.","Schlüsselabfrage nicht rechtzeitig bestätigt; kein Upload an diesen Dienst.","Gratis-Kontobestätigung passt nicht zum aktuellen Schlüssel. Konto erneut prüfen und ausdrücklich bestätigen.","Aufnahme verarbeitet, aber %1 hat keinen Text erkannt.","%1: Verbindung zum Dienst nicht herstellbar.","Übertragung an %1 nicht bestätigt. Kein automatischer Neuversand, um doppelte Verarbeitung zu vermeiden. Vorhandene Sicherungen bleiben erhalten.","Kein konfigurierter Sprachdienst verfügbar.","Einrast- und Abbrechen-Taste müssen verschieden sein.","Diktat-Taste und Aktionstasten müssen verschieden sein.","Letzte Prüfung ist nicht mehr aktuell.","Status nach fünf Sekunden nicht verfügbar. Menü bleibt bedienbar; keine Aussage über Aufnahme oder Guthaben.","Diktat-Taste: ungültige Tastenbelegung.","Diktat-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.","Einrast-Taste: ungültige Tastenbelegung.","Einrast-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.","Abbrechen-Taste: ungültige Tastenbelegung.","Abbrechen-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen."];
+
+function voiceFormat(text, values) {
+  return text.replace(/%(\d+)/g, (token, index) => String(values[index - 1] ?? token));
+}
+function voiceGerman(key, ...values) {
+  return voiceFormat(VOICE_I18N.de[key] ?? key, values);
+}
+function voiceTranslator(ctx) {
+  return (key, ...values) => ctx.t ? voiceFormat(ctx.t(key), values) : voiceGerman(key, ...values);
+}
+// The server has no window locale. Translate only known voice RPC messages,
+// never a transcript or arbitrary service-provided content.
+const voiceRpcTemplates = VOICE_RPC_KEYS.filter(key => /%\d+/.test(key)).map(key => {
+  const pattern = key.split(/%\d+/).map(part => part.replace(/[.*+?^\$\{\}()|[\]\\]/g, "\\$&")).join("(.+?)");
+  return [key, new RegExp("^" + pattern + "$")];
+});
+const voiceRpcLiterals = new Set(VOICE_RPC_KEYS);
+function voiceRpcMessage(t, message) {
+  if (!message) return message;
+  if (voiceRpcLiterals.has(message)) return t(message);
+  for (const [key, pattern] of voiceRpcTemplates) {
+    const match = pattern.exec(message);
+    if (match) return t(key, ...match.slice(1));
+  }
+  return message;
+}
+
+module.exports.default = Plugin.define({ os: ["windows"], i18n: VOICE_I18N, setup, main: voiceNativeMain });

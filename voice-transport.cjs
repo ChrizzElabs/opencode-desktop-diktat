@@ -47,7 +47,7 @@ function audioRequest(providerId, model, bytes, mime, key) {
     const url = new URL(endpoint);
     url.search = new URLSearchParams({
       model: activeModel,
-      language: "de",
+      detect_language: "true",
       smart_format: "true",
       mip_opt_out: "true",
     }).toString();
@@ -61,12 +61,10 @@ function audioRequest(providerId, model, bytes, mime, key) {
 
     if (kind === "elevenlabs") {
       body.set("model_id", activeModel);
-      body.set("language_code", "de");
       body.set("tag_audio_events", "false");
       body.set("diarize", "false");
     } else {
       body.set("model", activeModel);
-      body.set("language", "de");
       if (kind === "whisper") {
         body.set("response_format", "json");
       }

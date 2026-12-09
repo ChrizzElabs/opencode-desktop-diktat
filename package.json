@@ -1,7 +1,7 @@
 {
   "name": "opencode-desktop-diktat",
-  "version": "1.1.0",
-  "description": "Deutschsprachige Diktatfunktion für OpenCode Desktop unter Windows",
+  "version": "1.2.0",
+  "description": "German and English dictation for OpenCode Desktop on Windows",
   "type": "module",
   "os": ["win32"],
   "license": "UNLICENSED",
