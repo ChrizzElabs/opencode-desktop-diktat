@@ -1,0 +1,41 @@
+{
+  "providers": [
+    {
+      "id": "groq",
+      "name": "Groq Whisper",
+      "setupURL": "https://console.groq.com/keys",
+      "docsURL": "https://console.groq.com/docs/speech-to-text",
+      "models": [
+        { "id": "whisper-large-v3-turbo", "name": "Whisper Large V3 Turbo (schnell)" },
+        { "id": "whisper-large-v3", "name": "Whisper Large V3 (genauer)" }
+      ]
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral AI",
+      "setupURL": "https://console.mistral.ai/api-keys/",
+      "docsURL": "https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-files",
+      "models": [
+        { "id": "voxtral-mini-transcribe-3", "name": "Voxtral Mini Transcribe 3" }
+      ]
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "setupURL": "https://console.deepgram.com/project/keys",
+      "docsURL": "https://developers.deepgram.com/",
+      "models": [
+        { "id": "nova-3", "name": "Nova 3" }
+      ]
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "setupURL": "https://elevenlabs.io/app/settings/api-keys",
+      "docsURL": "https://elevenlabs.io/docs/api-reference/speech-to-text",
+      "models": [
+        { "id": "scribe_v2", "name": "Scribe V2" }
+      ]
+    }
+  ]
+}
