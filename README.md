@@ -10,12 +10,12 @@ Dictation for OpenCode Desktop V2 on Windows. The menu and messages follow OpenC
 
 To test locally, add the plugin folder to global `opencode.json(c)`, for example `"plugins": ["C:/Plugins/opencode-desktop-diktat"]`. Replace any existing Voice entry first. Remove the entry to uninstall.
 
-![Desktop Dictation settings for choosing a speech service and configuring keyboard shortcuts](https://github.com/ChrizzElabs/opencode-desktop-diktat/releases/download/v1.2.1/desktop-dictation-settings.png)
+![Desktop Dictation settings in English, with service and shortcut controls](https://github.com/ChrizzElabs/opencode-desktop-diktat/releases/download/v1.2.2/dictation-settings-en.png)
 
 ## Install from GitHub
 
 ```sh
-opencode plugin add github:ChrizzElabs/opencode-desktop-diktat#v1.2.1
+opencode plugin add github:ChrizzElabs/opencode-desktop-diktat#v1.2.2
 ```
 
 ## License

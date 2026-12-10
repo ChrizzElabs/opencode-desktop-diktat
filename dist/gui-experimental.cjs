@@ -1520,7 +1520,7 @@ function setup(ctx) {
       return el(ctx.ui.Dialog, { title: t("Diktat erhalten"), size: "normal", children: [
         el("p", { children: t("Das Antwortfenster wurde geändert. Dein Text bleibt hier zur Übernahme erhalten.") }),
         el("textarea", { value: text, rows: 6, "aria-label": t("Erhaltenes Diktat"), style: { width: "100%" } }),
-        el(ctx.ui.Button, { children: "Schließen", onClick: () => dlg.close() }),
+        el(ctx.ui.Button, { get children() { return t("Schließen"); }, onClick: () => dlg.close() }),
       ] });
     });
     return false;
@@ -1874,7 +1874,7 @@ function setup(ctx) {
         await settingsCall("deleteKey", { provider: s.id });
         setEnteredKey("");
         await fetchStatus();
-        setStatusMsg(`Schlüssel für ${s.name} entfernt.`);
+        setStatusMsg(t("Schlüssel für %1 entfernt.", s.name));
       } catch (err) {
         setStatusMsg(t("Fehler: %1", err.message));
       } finally {
@@ -2000,6 +2000,7 @@ function setup(ctx) {
             el("label", { children: t("Dienst wählen:") }),
             el("select", {
               class: "voice-select-box",
+              get "aria-label"() { return t("Dienst wählen:"); },
               get disabled() { return isBusy(); },
               get value() { return selectedProvider(); },
               onChange: (e) => selectProvider(e.currentTarget.value),
@@ -2022,6 +2023,7 @@ function setup(ctx) {
             el("label", { children: t("Sprachmodell:") }),
             el("select", {
               class: "voice-select-box",
+              get "aria-label"() { return t("Sprachmodell:"); },
               get disabled() { return isBusy(); },
               get value() { return selectedModel(); },
               onChange: (e) => { providerTouched = true; setSelectedModel(e.currentTarget.value); void checkConnection(); },
@@ -2029,7 +2031,7 @@ function setup(ctx) {
                 return (currentService()?.models || []).map((model) => el("option", {
                   value: model.id,
                   get selected() { return selectedModel() === model.id; },
-                  children: model.name,
+                  get children() { return Object.hasOwn(VOICE_I18N.en, model.name) ? t(model.name) : model.name; },
                 }));
               },
             }),
@@ -2051,6 +2053,7 @@ function setup(ctx) {
                     children: [
                       el(ctx.ui.TextInput, {
                         type: "password",
+                        get label() { return t("API-Schlüssel:"); },
                         placeholder: s.keyStoredHere ? t("Schlüssel gespeichert") : s.keyPresent ? t("Schlüssel aus OpenCode oder Umgebung") : t("API-Schlüssel einfügen"),
                         get value() { return enteredKey(); },
                         onInput: value => { providerTouched = true; setEnteredKey(value); },
@@ -2059,6 +2062,7 @@ function setup(ctx) {
                       s.setupURL
                         ? el(ctx.ui.Button, {
                             children: "↗",
+                            "aria-label": t("Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)", s.name),
                             variant: "ghost",
                             title: t("Schlüssel bei %1 erstellen (öffnet Anmeldeseite im Browser)", s.name),
                             onClick: () => ctx.system.openExternal(s.setupURL),
@@ -2073,6 +2077,7 @@ function setup(ctx) {
                       s.keyStoredHere
                         ? el(ctx.ui.Button, {
                             children: "✕",
+                            "aria-label": t("Schlüssel für %1 entfernen", s.name),
                             variant: "ghost",
                             title: t("Schlüssel für %1 entfernen", s.name),
                             get disabled() { return isBusy(); },
@@ -4265,6 +4270,10 @@ function voiceNativeMain(ctx) {
 
 const VOICE_I18N = {
   "en": {
+    "Whisper Large V3 Turbo (schnell)": "Whisper Large V3 Turbo (fast)",
+    "Whisper Large V3 (genauer)": "Whisper Large V3 (more accurate)",
+    "Schließen": "Close",
+    "Schlüssel für %1 entfernt.": "API key for %1 removed.",
     "Wiederherstellung beendet.": "Recovery finished.",
     "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.": "System audio protection is expiring. Transcribing the existing recording.",
     "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.": "System audio protection was lost. Transcribing the existing recording.",
@@ -4537,6 +4546,10 @@ const VOICE_I18N = {
     "Abbrechen-Taste: bitte eine Taste, bei Bedarf mit Zusatztasten, wählen.": "Cancel key: choose one key, with modifiers if needed."
   },
   "de": {
+    "Whisper Large V3 Turbo (schnell)": "Whisper Large V3 Turbo (schnell)",
+    "Whisper Large V3 (genauer)": "Whisper Large V3 (genauer)",
+    "Schließen": "Schließen",
+    "Schlüssel für %1 entfernt.": "Schlüssel für %1 entfernt.",
     "Wiederherstellung beendet.": "Wiederherstellung beendet.",
     "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.": "Systemton-Schutz läuft aus. Vorhandene Aufnahme wird erkannt.",
     "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.": "Systemton-Schutz verloren. Vorhandene Aufnahme wird erkannt.",
@@ -4829,10 +4842,12 @@ const voiceRpcTemplates = VOICE_RPC_KEYS.filter(key => /%\d+/.test(key)).map(key
 const voiceRpcLiterals = new Set(VOICE_RPC_KEYS);
 function voiceRpcMessage(t, message) {
   if (!message) return message;
-  if (voiceRpcLiterals.has(message)) return t(message);
+  const prefix = /^(?:groq|mistral|deepgram|elevenlabs): /.exec(message)?.[0] ?? "";
+  const detail = message.slice(prefix.length);
+  if (voiceRpcLiterals.has(detail)) return prefix + t(detail);
   for (const [key, pattern] of voiceRpcTemplates) {
-    const match = pattern.exec(message);
-    if (match) return t(key, ...match.slice(1));
+    const match = pattern.exec(detail);
+    if (match) return prefix + t(key, ...match.slice(1));
   }
   return message;
 }

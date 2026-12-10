@@ -219,7 +219,7 @@ export default Plugin.define({
             });
             editor.method.update({
               integrationID: p.id,
-              method: { type: "key", label: `${p.name} API-Schlüssel` },
+              method: { type: "key", label: `${p.name} API` },
             });
           }
         }
