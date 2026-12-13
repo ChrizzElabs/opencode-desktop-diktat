@@ -18,6 +18,10 @@ To test locally, add the plugin folder to global `opencode.json(c)`, for example
 opencode plugin add github:ChrizzElabs/opencode-desktop-diktat#v1.2.2
 ```
 
+## Support
+
+[Support ChrizzElabs on Ko-fi](https://ko-fi.com/chrizzelabs) with a voluntary contribution. Contributions do not unlock access or perks.
+
 ## License
 
 [MIT](LICENSE). External dependencies retain their own licenses.
