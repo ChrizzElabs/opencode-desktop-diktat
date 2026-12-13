@@ -1,6 +1,6 @@
 {
   "name": "opencode-desktop-diktat",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Desktop Dictation for OpenCode Desktop",
   "type": "module",
   "os": [
@@ -23,7 +23,8 @@
     "voice-recovery-owner.cjs",
     "voice-transport.cjs",
     "LICENSE",
-    "RELEASE-NOTES.md"
+    "RELEASE-NOTES.md",
+    "INSTALL.md"
   ],
   "exports": {
     ".": "./server.js",
